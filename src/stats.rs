@@ -8,10 +8,14 @@ use serde::{Deserialize, Serialize};
 use crate::types::{CallType, SearchResult};
 
 fn stats_file() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".semble")
-        .join("savings.jsonl")
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let dir = home.join(".themble");
+    // Carry over savings history from the pre-rename ~/.semble folder.
+    let legacy = home.join(".semble");
+    if !dir.exists() && legacy.join("savings.jsonl").exists() {
+        let _ = std::fs::rename(&legacy, &dir);
+    }
+    dir.join("savings.jsonl")
 }
 
 #[derive(Serialize, Deserialize)]
@@ -137,7 +141,7 @@ pub fn format_savings_report(verbose: bool) -> String {
 
     let mut lines = vec![
         String::new(),
-        "  Semble Token Savings".to_string(),
+        "  Themble Token Savings".to_string(),
         heavy_line.clone(),
         format!("  {:<12}  {:<6}  Savings", "Period", "Calls"),
         light_line.clone(),

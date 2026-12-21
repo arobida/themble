@@ -1,6 +1,6 @@
 //! Compress build / test / install / CI output for AI agents.
 //!
-//! `semble_rs digest` strips progress noise, groups warnings, and collapses
+//! `themble digest` strips progress noise, groups warnings, and collapses
 //! successful CI steps so an agent sees the actual failure (often 1-3% of
 //! the raw bytes) instead of megabytes of compile / install chatter.
 

@@ -17,5 +17,5 @@ pub mod types;
 pub mod utils;
 
 pub use graph::DependencyGraph;
-pub use index::SembleIndex;
+pub use index::ThembleIndex;
 pub use types::{Chunk, IndexStats, SearchResult};

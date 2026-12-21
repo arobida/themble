@@ -16,7 +16,7 @@ use create::create_index_from_path;
 
 use std::collections::HashSet;
 
-pub struct SembleIndex {
+pub struct ThembleIndex {
     encoder: StaticEncoder,
     bm25_index: Bm25Index,
     semantic_index: SemanticIndex,
@@ -29,7 +29,7 @@ pub struct SembleIndex {
     graph: DependencyGraph,
 }
 
-impl SembleIndex {
+impl ThembleIndex {
     pub fn from_path(
         path: impl AsRef<Path>,
         encoder: Option<StaticEncoder>,
@@ -83,7 +83,7 @@ impl SembleIndex {
         ignore: Option<&HashSet<String>>,
         include_text_files: bool,
     ) -> Result<Self> {
-        let tmp_dir = std::env::temp_dir().join(format!("semble-clone-{}", std::process::id()));
+        let tmp_dir = std::env::temp_dir().join(format!("themble-clone-{}", std::process::id()));
         std::fs::create_dir_all(&tmp_dir)?;
 
         let mut cmd = Command::new("git");
@@ -216,6 +216,7 @@ impl SembleIndex {
             }
         }
         IndexStats {
+            model: self.encoder.model_name().to_string(),
             indexed_files: self.file_mapping.len(),
             total_chunks: self.chunks.len(),
             languages: language_counts,

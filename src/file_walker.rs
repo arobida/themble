@@ -338,7 +338,7 @@ pub fn default_ignored_dirs() -> HashSet<String> {
         ".pytest_cache",
         ".ruff_cache",
         ".cache",
-        ".semble",
+        ".themble",
         ".next",
         "dist",
         "build",

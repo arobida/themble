@@ -933,19 +933,19 @@ dependencies = [
 
 [[package]]
 name = "model2vec-rs"
-version = "0.2.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d37af0d2b875da6acb3cf8bd6bbd50940b123f2ff89ad7f074aa425c06e5132d"
+checksum = "96109d7b36d3d655409d0c5b59ad515ebea4e729ef3679bac2eada8a2a867c3b"
 dependencies = [
  "anyhow",
- "clap",
  "half",
  "hf-hub",
- "ndarray",
  "safetensors",
  "serde",
  "serde_json",
  "tokenizers",
+ "unicode-normalization-alignments",
+ "unicode_categories",
  "ureq",
 ]
 
@@ -1346,39 +1346,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "semble"
-version = "0.9.1"
-dependencies = [
- "anyhow",
- "chrono",
- "clap",
- "dirs 5.0.1",
- "env_logger",
- "ignore",
- "log",
- "model2vec-rs",
- "ndarray",
- "once_cell",
- "regex",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tree-sitter",
- "tree-sitter-c",
- "tree-sitter-cpp",
- "tree-sitter-go",
- "tree-sitter-java",
- "tree-sitter-javascript",
- "tree-sitter-kotlin-ng",
- "tree-sitter-php",
- "tree-sitter-python",
- "tree-sitter-ruby",
- "tree-sitter-rust",
- "tree-sitter-swift",
- "tree-sitter-typescript",
-]
-
-[[package]]
 name = "serde"
 version = "1.0.228"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1519,6 +1486,39 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn",
+]
+
+[[package]]
+name = "themble"
+version = "0.9.1"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "dirs 5.0.1",
+ "env_logger",
+ "ignore",
+ "log",
+ "model2vec-rs",
+ "ndarray",
+ "once_cell",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tree-sitter",
+ "tree-sitter-c",
+ "tree-sitter-cpp",
+ "tree-sitter-go",
+ "tree-sitter-java",
+ "tree-sitter-javascript",
+ "tree-sitter-kotlin-ng",
+ "tree-sitter-php",
+ "tree-sitter-python",
+ "tree-sitter-ruby",
+ "tree-sitter-rust",
+ "tree-sitter-swift",
+ "tree-sitter-typescript",
 ]
 
 [[package]]

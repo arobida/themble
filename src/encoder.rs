@@ -2,25 +2,30 @@ use anyhow::{Context, Result};
 use model2vec_rs::model::StaticModel;
 use ndarray::{Array1, Array2, Axis};
 
-const DEFAULT_MODEL_NAME: &str = "minishlab/potion-code-16M";
+const DEFAULT_MODEL_NAME: &str = "minishlab/blink-code-16M-int8";
 
 pub struct StaticEncoder {
     model: StaticModel,
+    model_name: String,
     dim: usize,
 }
 
 impl StaticEncoder {
     pub fn load(model_name: Option<&str>) -> Result<Self> {
-        // Priority: explicit model_name (CLI --model) > SEMBLE_MODEL_PATH env > default
-        let path_or_repo = match model_name {
-            Some(m) => m.to_string(),
-            None => std::env::var("SEMBLE_MODEL_PATH")
-                .unwrap_or_else(|_| DEFAULT_MODEL_NAME.to_string()),
-        };
+        // Priority: THEMBLE_MODEL_PATH env > explicit model_name (CLI --model) > default
+        let path_or_repo = std::env::var("THEMBLE_MODEL_PATH")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .or_else(|| model_name.map(str::to_string))
+            .unwrap_or_else(|| DEFAULT_MODEL_NAME.to_string());
         let model = StaticModel::from_pretrained(&path_or_repo, None, None, None)
             .with_context(|| format!("Failed to load model from {path_or_repo}"))?;
         let dim = model.encode_single("a").len();
-        Ok(Self { model, dim })
+        Ok(Self { model, model_name: path_or_repo, dim })
+    }
+
+    pub fn model_name(&self) -> &str {
+        &self.model_name
     }
 
     pub fn embedding_dim(&self) -> usize {

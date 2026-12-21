@@ -79,7 +79,7 @@ pub fn build_plan(task: &str, path: &str, top_k: usize, results: &[SearchResult]
         PlanStep {
             title: "Start broad".to_string(),
             command: format!(
-                "semble_rs search {} {} --outline -k {}",
+                "themble search {} {} --outline -k {}",
                 shell_quote(task),
                 shell_quote(path),
                 top_k
@@ -90,7 +90,7 @@ pub fn build_plan(task: &str, path: &str, top_k: usize, results: &[SearchResult]
         PlanStep {
             title: "Group if noisy".to_string(),
             command: format!(
-                "semble_rs search {} {} --group -k {}",
+                "themble search {} {} --group -k {}",
                 shell_quote(task),
                 shell_quote(path),
                 top_k
@@ -100,7 +100,7 @@ pub fn build_plan(task: &str, path: &str, top_k: usize, results: &[SearchResult]
         PlanStep {
             title: "Narrow precisely".to_string(),
             command: format!(
-                "semble_rs search {} {} --compact -k {}",
+                "themble search {} {} --compact -k {}",
                 shell_quote(task),
                 shell_quote(path),
                 top_k.min(8)
@@ -113,7 +113,7 @@ pub fn build_plan(task: &str, path: &str, top_k: usize, results: &[SearchResult]
         steps.push(PlanStep {
             title: "Check dependencies".to_string(),
             command: format!(
-                "semble_rs deps {} {}",
+                "themble deps {} {}",
                 shell_quote(&file_path),
                 shell_quote(path)
             ),
@@ -122,7 +122,7 @@ pub fn build_plan(task: &str, path: &str, top_k: usize, results: &[SearchResult]
         steps.push(PlanStep {
             title: "Check impact".to_string(),
             command: format!(
-                "semble_rs impact {} {}",
+                "themble impact {} {}",
                 shell_quote(&file_path),
                 shell_quote(path)
             ),
@@ -405,11 +405,11 @@ mod tests {
         assert!(report
             .steps
             .iter()
-            .any(|s| s.command == "semble_rs deps src/search.rs ."));
+            .any(|s| s.command == "themble deps src/search.rs ."));
         assert!(report
             .steps
             .iter()
-            .any(|s| s.command == "semble_rs impact src/search.rs ."));
+            .any(|s| s.command == "themble impact src/search.rs ."));
     }
 
     #[test]

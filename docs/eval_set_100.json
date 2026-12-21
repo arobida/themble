@@ -1,5 +1,5 @@
 {
-  "description": "100-query ground-truth evaluation set for semble_rs code search. Each entry maps a query to the file(s) that define / implement the relevant code. Used to compute Recall@K and MRR across different versions / configs.",
+  "description": "100-query ground-truth evaluation set for themble code search. Each entry maps a query to the file(s) that define / implement the relevant code. Used to compute Recall@K and MRR across different versions / configs.",
   "target_project": "/Volumes/SAMSUNG/apps/projects/semble",
   "queries": [
     {"id": 1,   "category": "exact_symbol", "query": "filter_low_scores",                           "answer_files": ["src/search.rs"]},

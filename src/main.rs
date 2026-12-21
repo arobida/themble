@@ -3,20 +3,20 @@ use std::process;
 
 use clap::{Parser, Subcommand};
 
-use semble::digest::{self, Format};
-use semble::encoder::StaticEncoder;
-use semble::filter::smart_strip;
-use semble::index::SembleIndex;
-use semble::outline::extract_signature_near;
-use semble::plan::{build_plan, print_plan};
-use semble::stats::format_savings_report;
-use semble::tree::{render as render_tree, TreeOptions};
-use semble::types::SearchResult;
-use semble::utils::{format_results, is_git_url, resolve_chunk};
+use themble::digest::{self, Format};
+use themble::encoder::StaticEncoder;
+use themble::filter::smart_strip;
+use themble::index::ThembleIndex;
+use themble::outline::extract_signature_near;
+use themble::plan::{build_plan, print_plan};
+use themble::stats::format_savings_report;
+use themble::tree::{render as render_tree, TreeOptions};
+use themble::types::SearchResult;
+use themble::utils::{format_results, is_git_url, resolve_chunk};
 
 #[derive(Parser)]
 #[command(
-    name = "semble_rs",
+    name = "themble",
     version,
     about = "Fast and Accurate Code Search for Agents"
 )]
@@ -56,7 +56,7 @@ enum Commands {
         #[arg(long)]
         group: bool,
         /// Embedding model (HF repo id or local path).
-        /// Overrides SEMBLE_MODEL_PATH; default: minishlab/potion-code-16M.
+        /// Ignored when THEMBLE_MODEL_PATH is set; default: minishlab/blink-code-16M-int8.
         #[arg(long)]
         model: Option<String>,
     },
@@ -191,7 +191,7 @@ enum Commands {
         /// Read sentences from a file (one per line).
         #[arg(long)]
         file: Option<String>,
-        /// Override SEMBLE_MODEL_PATH / default model (HF repo id or local path).
+        /// Override the default model unless THEMBLE_MODEL_PATH is set (HF repo id or local path).
         #[arg(long)]
         model: Option<String>,
     },
@@ -335,7 +335,7 @@ fn main() {
                 }
                 Err(_) => {
                     eprintln!(
-                        "ast-grep is not installed. semble_rs find-pattern is a thin wrapper around it.\n\
+                        "ast-grep is not installed. themble find-pattern is a thin wrapper around it.\n\
                          Install with `brew install ast-grep` or `cargo install ast-grep` and re-run."
                     );
                     process::exit(1);
@@ -632,7 +632,7 @@ fn print_grouped(results: &[SearchResult]) {
 }
 
 fn render_dep_tree(
-    graph: &semble::DependencyGraph,
+    graph: &themble::DependencyGraph,
     root: &str,
     max_depth: Option<usize>,
     reverse: bool,
@@ -648,7 +648,7 @@ fn render_dep_tree(
     out
 }
 
-fn next_files(graph: &semble::DependencyGraph, file: &str, reverse: bool) -> Vec<String> {
+fn next_files(graph: &themble::DependencyGraph, file: &str, reverse: bool) -> Vec<String> {
     if reverse {
         graph.dependents(file).into_iter().map(String::from).collect()
     } else {
@@ -660,7 +660,7 @@ fn next_files(graph: &semble::DependencyGraph, file: &str, reverse: bool) -> Vec
 }
 
 fn walk_dep_tree(
-    graph: &semble::DependencyGraph,
+    graph: &themble::DependencyGraph,
     items: &[String],
     visited: &mut std::collections::HashSet<String>,
     prefix: &mut String,
@@ -720,7 +720,7 @@ fn print_json_stripped(results: &[SearchResult]) {
         .map(|r| {
             let lang = r.chunk.language.as_deref();
             SearchResult {
-                chunk: semble::types::Chunk::new(
+                chunk: themble::types::Chunk::new(
                     smart_strip(&r.chunk.content, lang),
                     r.chunk.file_path.clone(),
                     r.chunk.start_line,
@@ -745,17 +745,17 @@ fn print_json(results: &[SearchResult]) {
     );
 }
 
-fn build_index(path: &str, include_text_files: bool, model: Option<&str>) -> SembleIndex {
+fn build_index(path: &str, include_text_files: bool, model: Option<&str>) -> ThembleIndex {
     let encoder = model.map(|m| {
         StaticEncoder::load(Some(m)).unwrap_or_else(|e| {
-            eprintln!("Failed to load model {m:?}: {e}");
+            eprintln!("{e}");
             process::exit(1);
         })
     });
     let result = if is_git_url(path) {
-        SembleIndex::from_git(path, None, encoder, None, None, include_text_files)
+        ThembleIndex::from_git(path, None, encoder, None, None, include_text_files)
     } else {
-        SembleIndex::from_path(path, encoder, None, None, include_text_files)
+        ThembleIndex::from_path(path, encoder, None, None, include_text_files)
     };
 
     match result {

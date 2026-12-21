@@ -63,6 +63,7 @@ impl fmt::Display for CallType {
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct IndexStats {
+    pub model: String,
     pub indexed_files: usize,
     pub total_chunks: usize,
     pub languages: HashMap<String, usize>,

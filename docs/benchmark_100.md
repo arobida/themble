@@ -1,4 +1,4 @@
-# semble_rs 100-query benchmark
+# themble 100-query benchmark
 
 - Binary: `/Users/hunsangjo/.cargo/bin/semble_rs`
 - Project: `/Volumes/SAMSUNG/apps/projects/semble`
