@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn multiline_signature_includes_return_type() {
-        let code = "pub fn search_hybrid(\n    query: &str,\n    encoder: &StaticEncoder,\n    semantic_index: &SemanticIndex,\n    bm25_index: &Bm25Index,\n    chunks: &[Chunk],\n    top_k: usize,\n) -> Vec<SearchResult> {\n    todo!()\n}\n";
+        let code = "pub fn search_hybrid(\n    query: &str,\n    encoder: &StaticEncoder,\n    semantic_index: &SemanticIndex,\n    sparse_index: &SparseIndex,\n    chunks: &[Chunk],\n    top_k: usize,\n) -> Vec<SearchResult> {\n    todo!()\n}\n";
         let sig = extract_signature(code).unwrap();
         assert!(
             sig.contains("-> Vec<SearchResult>"),

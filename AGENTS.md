@@ -26,7 +26,7 @@ Start with `tree --symbols` on a new repo — gitignore-aware, ~150 ms. Use `pla
 - Search with natural-language feature descriptions before guessing symbol names.
 - Pass a directory path to search commands, not a single file path.
 - Use `deps` and `impact` before editing shared or central files.
-- Set `THEMBLE_MODEL_PATH` (takes precedence) or pass `--model <repo-or-path>` to override the default embedder. Default: `minishlab/blink-code-16M-int8`.
+- Set `THEMBLE_MODEL_PATH` (takes precedence) or pass `--model <repo-or-path>` to override the default embedder. Default: `minishlab/blink-code-16M-int8`. `THEMBLE_SPARSE_MODEL_PATH` overrides the sparse model (default `minishlab/shimmer`).
 - Fall back to raw `grep`, `cat`, `find`, or `ls` only when `themble` is insufficient.
 
 ## Build And Test Output

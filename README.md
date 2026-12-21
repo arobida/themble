@@ -1,4 +1,4 @@
-<!-- Keywords: code search, semantic code search, AI agent, LLM, BM25, embeddings, tree-sitter, AST, dependency graph, impact analysis, Rust, CLI, Claude Code, Codex, Cursor, grep replacement, token reduction, potion-code, model2vec, hybrid search, RRF, build output digest, CI log compression, korean code search, 한글 코드 검색 -->
+<!-- Keywords: code search, semantic code search, AI agent, LLM, learned sparse retrieval, embeddings, tree-sitter, AST, dependency graph, impact analysis, Rust, CLI, Claude Code, Codex, Cursor, grep replacement, token reduction, potion-code, model2vec, hybrid search, RRF, build output digest, CI log compression, korean code search, 한글 코드 검색 -->
 
 <h2 align="center"> themble<br/> Fast and Accurate Code Search for Agents — in Rust<br/> <sub>Replaces grep / cat / read / ls and compresses build & CI output. Up to <b>-99%</b> tokens.</sub> </h2>
 
@@ -10,7 +10,7 @@
 
 </div>
 
-`themble` is a Rust port and superset of [MinishLab/semble](https://github.com/MinishLab/semble) built for AI coding agents. It returns the exact code chunks an agent needs, prints a token-cheap codebase tree instead of `ls -R`, and compresses 3 MB CI logs into 35 KB. One single binary, no daemon, no API keys, no GPU. Hybrid BM25 + [Model2Vec](https://github.com/MinishLab/model2vec) static embeddings with code-aware reranking, plus a dependency graph, AST chunking, and a `digest` pipeline for build / test / CI output.
+`themble` is a Rust port and superset of [MinishLab/semble](https://github.com/MinishLab/semble) built for AI coding agents. It returns the exact code chunks an agent needs, prints a token-cheap codebase tree instead of `ls -R`, and compresses 3 MB CI logs into 35 KB. One single binary, no daemon, no API keys, no GPU. Hybrid learned-sparse + [Model2Vec](https://github.com/MinishLab/model2vec) static embeddings with code-aware reranking, plus a dependency graph, AST chunking, and a `digest` pipeline for build / test / CI output.
 
 ## Quickstart
 
@@ -40,7 +40,7 @@ For agent integration (Claude Code, Codex, Cursor), see [Agent integration](#age
 
 - **Fast**: indexes the local repo (22 files) in \~150 ms, \~10 s on 1,600 files. Static embedder — no transformer forward pass at query time.
 - **Token-efficient**: `tree` collapses `ls -R` by **4×–747×**; `--outline` is **-47%** vs full output; `digest` reaches **-98.9%** on real GitHub Actions logs.
-- **Hybrid retrieval**: BM25 + Model2Vec embeddings fused with RRF, then reranked with definition / identifier-stem / file-coherence boosts and noise penalties.
+- **Hybrid retrieval**: learned sparse (`minishlab/shimmer`) + dense Model2Vec embeddings fused with RRF, then reranked with definition / identifier-stem / file-coherence boosts and noise penalties.
 - **Dependency graph**: `deps` / `impact` show what a file imports, defines, and what changes if you touch it. Optional Graphviz `--dot` output.
 - **Build / CI compression**: `digest` auto-detects cargo, pnpm/npm/yarn/bun, tsc, pytest, go test, gradle, ruff, mypy, clang/gcc/cmake/make/swiftc, GitHub Actions.
 - **Single binary**: no Python, no daemon, no API keys. Runs on CPU.
@@ -87,7 +87,7 @@ themble plan "fix auth flow bug" ./my-project -k 5
 
 ### `--model`
 
-All search-side commands accept `--model <hf-repo-or-local-path>` to override the default embedder. The `THEMBLE_MODEL_PATH` environment variable, when set, takes precedence over `--model`.
+All search-side commands accept `--model <hf-repo-or-local-path>` to override the default embedder. The `THEMBLE_MODEL_PATH` environment variable, when set, takes precedence over `--model`. `THEMBLE_SPARSE_MODEL_PATH` overrides the sparse model (default `minishlab/shimmer`).
 
 ## Tree
 
@@ -201,7 +201,7 @@ gh run view <id> --log-failed | themble digest
 
 ## How it works
 
-`themble` chunks every file with `tree-sitter` at function / class / module boundaries (line-based fallback for unsupported languages), then scores every query with two complementary retrievers: static [Model2Vec](https://github.com/MinishLab/model2vec) embeddings (default `minishlab/blink-code-16M-int8`) for semantic similarity, and BM25 for lexical matches on identifiers and API names. Score lists are fused with Reciprocal Rank Fusion.
+`themble` chunks every file with `tree-sitter` at function / class / module boundaries (line-based fallback for unsupported languages), then scores every query with two complementary retrievers: static [Model2Vec](https://github.com/MinishLab/model2vec) embeddings (default `minishlab/blink-code-16M-int8`) for semantic similarity, and a learned sparse model (default `minishlab/shimmer`) for lexical matches on identifiers and API names. Score lists are fused with Reciprocal Rank Fusion.
 
 After fusion, results are reranked with code-aware signals:
 
@@ -223,25 +223,25 @@ The embedder is fully static (vocab embedding lookup → mean pool → SIF weigh
 
 ### Retrieval quality — 100-query benchmark (this repo)
 
-100 hand-labelled queries across 5 categories: exact symbol names, natural-language feature descriptions, scenarios, acronyms, and Korean queries. Default model `minishlab/blink-code-16M-int8`.
+100 hand-labelled queries across 5 categories: exact symbol names, natural-language feature descriptions, scenarios, acronyms, and Korean queries. Default models `minishlab/blink-code-16M-int8` (dense) + `minishlab/shimmer` (sparse).
 
-| Metric | Score |
-| --- | --- |
-| Recall@1 | 70% |
-| Recall@5 | 90% |
-| Recall@10 | 95% |
-| MRR | 0.78 |
-| Median latency | 150 ms / query (cold) |
+| Metric | BM25 + dense (old) | Shimmer sparse + dense |
+| --- | --- | --- |
+| Recall@1 | 78% | **82%** |
+| Recall@5 | 97% | 97% |
+| Recall@10 | 99% | 99% |
+| MRR | 0.859 | **0.875** |
+| Median latency | 116 ms | 121 ms |
 
 | Category | n | R@1 | R@5 | R@10 | MRR |
 | --- | --- | --- | --- | --- | --- |
-| exact_symbol | 30 | 93% | 100% | 100% | 0.96 |
-| nl_feature | 40 | 75% | 98% | 100% | 0.83 |
-| scenario | 10 | 70% | 100% | 100% | 0.77 |
-| acronym | 10 | 50% | 70% | 70% | 0.56 |
-| korean | 10 | 10% | 60% | 80% | 0.27 |
+| exact_symbol | 30 | 100% | 100% | 100% | 1.00 |
+| nl_feature | 40 | 82% | 100% | 100% | 0.90 |
+| scenario | 10 | 90% | 100% | 100% | 0.93 |
+| acronym | 10 | 60% | 100% | 100% | 0.73 |
+| korean | 10 | 40% | 70% | 90% | 0.51 |
 
-Query set: `docs/eval_set_100.json` · per-miss analysis: `docs/benchmark_100.md`.
+Reproduce: `python3 scripts/bench.py <themble-binary> <repo> docs/eval_set_100.json`. Query set: `docs/eval_set_100.json` · per-miss analysis: `docs/benchmark_100.md`.
 
 ### Indexing and query latency by repo size
 
