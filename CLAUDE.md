@@ -1,62 +1,32 @@
-# themble Agent Instructions
+# CLAUDE.md
 
-Use `themble` to keep code exploration and build logs small.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Exploration Flow
+## Development
 
-Prefer the smallest useful command.
-
-```bash
-themble tree . --symbols                     # step 0: codebase map (replaces ls -R, 4×–747× cheaper)
-themble plan "<task>" . -k 5                 # optional 0.5: ambiguous task / new repo
-themble search "<feature>" . --outline -k 8  # pass 1: structural overview
-themble search "<feature-or-symbol>" . --compact -k 8
-themble deps   <file> . --tree   # what file imports (ASCII tree, cycle-aware)
-themble impact <file> . --tree   # who depends on file (reverse tree)
-```
-
-Start with `tree --symbols` on a new repo — gitignore-aware, ~150 ms. Use `plan` when the starting point is still unclear. Treat `Confidence: low` candidates as leads, not facts. If the feature or symbol is already known, skip `tree`/`plan` and go straight to `search --outline` or `search --compact`.
-
-`tree` options: `-d` (dirs only), `--max-depth N`, `--symbols` (top-level fn / struct / class), `--lang rust,python` (filter).
-
-## Token Discipline
-
-- Do not start by opening whole files.
-- Do not use `--json` or chunk bodies unless compact results are insufficient.
-- Search with natural-language feature descriptions before guessing symbol names.
-- Pass a directory path to search commands, not a single file path.
-- Use `deps` and `impact` before editing shared or central files.
-- Set `THEMBLE_MODEL_PATH` (takes precedence) or pass `--model <repo-or-path>` to override the default embedder. Default: `minishlab/blink-code-16M-int8`.
-- Fall back to raw `grep`, `cat`, `find`, or `ls` only when `themble` is insufficient.
-
-## Build And Test Output
-
-Always pipe noisy commands through `themble digest`.
+Rust crate with one binary (`src/main.rs`, clap CLI) and a library (`src/lib.rs`) of the same name, `themble`.
 
 ```bash
-cargo build 2>&1   | themble digest
-cargo test 2>&1    | themble digest
-pnpm install 2>&1  | themble digest
-pytest 2>&1        | themble digest
-gradle test 2>&1   | themble digest
-tsc --noEmit 2>&1  | themble digest
-go test ./... 2>&1 | themble digest
-ruff check . 2>&1  | themble digest
-mypy . 2>&1        | themble digest
-make 2>&1          | themble digest
-swift build 2>&1   | themble digest
-gh run view <id> --log-failed | themble digest
+cargo build 2>&1 | themble digest
+cargo test 2>&1 | themble digest                 # unit tests live inline (#[cfg(test)]) in src/
+cargo test <name_substring> 2>&1 | themble digest  # single test or module, e.g. cargo test digest::
+cargo clippy 2>&1 | themble digest
+cargo install --path .                           # update the `themble` on PATH after changes
 ```
 
-`digest` keeps errors, file locations, tracebacks, panic stacks, and failed CI bodies. It only collapses progress noise.
+First run downloads the default embedder `minishlab/blink-code-16M-int8` from HuggingFace. `find-pattern` shells out to the external `ast-grep` binary.
 
-## Reporting
+## Architecture
 
-When summarizing work, keep it short:
+Search pipeline (the core path):
+`file_walker` (gitignore-aware walk) → `chunking` (Tree-sitter AST chunks) → `index/` (`create_index_from_path` builds `ThembleIndex`: BM25 via `bm25.rs` + Model2Vec static embeddings via `encoder.rs`) → `search.rs` (`search_bm25` / `search_hybrid`, RRF fusion) → `ranking/` (query-type alpha weighting, definition/identifier/file-coherence boosts, noise penalties) → `outline.rs` / `main.rs` printers (`--outline`, `--compact`, `--json`).
 
-- files changed
-- key behavior change
-- verification command
-- remaining risk or low-confidence area
+Other subcommands are mostly independent modules: `tree.rs` (map with top-level symbols), `graph.rs` (`deps` / `impact` import graph, `--dot`), `plan.rs` (candidate starting points with confidence), `digest.rs` (build/test/CI log compression; per-tool format detection), `tokens.rs`/`stats.rs`. Git URLs passed as `path` are shallow-cloned (`is_git_url`).
 
-Do not quote fixed whole-session savings unless a workflow benchmark was run. It is okay to cite measured command-level savings, such as `digest` fixture results or byte counts from `wc -c`.
+Retrieval quality is tracked by the 100-query eval in `docs/eval_set_100.json`, with results in `docs/benchmark_100.md` and the README Benchmarks section. Re-check it when changing chunking, ranking, or the encoder.
+
+## Using themble in this repo
+
+In this repo, use `themble` (this project's own binary) for code search, not `semble`; it replaces the global semble rule here.
+
+@AGENTS.md
