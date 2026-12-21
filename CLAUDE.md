@@ -19,11 +19,11 @@ First run downloads the default embedder `minishlab/blink-code-16M-int8` from Hu
 ## Architecture
 
 Search pipeline (the core path):
-`file_walker` (gitignore-aware walk) → `chunking` (Tree-sitter AST chunks) → `index/` (`create_index_from_path` builds `ThembleIndex`: BM25 via `bm25.rs` + Model2Vec static embeddings via `encoder.rs`) → `search.rs` (`search_bm25` / `search_hybrid`, RRF fusion) → `ranking/` (query-type alpha weighting, definition/identifier/file-coherence boosts, noise penalties) → `outline.rs` / `main.rs` printers (`--outline`, `--compact`, `--json`).
+`file_walker` (gitignore-aware walk) → `chunking` (Tree-sitter AST chunks) → `index/` (`create_index_from_path` builds `ThembleIndex`: learned sparse index via `sparse.rs` (`minishlab/shimmer`) + Model2Vec static embeddings via `encoder.rs`) → `search.rs` (`search_sparse` / `search_hybrid`, RRF fusion) → `ranking/` (query-type alpha weighting, definition/identifier/file-coherence boosts, noise penalties) → `outline.rs` / `main.rs` printers (`--outline`, `--compact`, `--json`).
 
 Other subcommands are mostly independent modules: `tree.rs` (map with top-level symbols), `graph.rs` (`deps` / `impact` import graph, `--dot`), `plan.rs` (candidate starting points with confidence), `digest.rs` (build/test/CI log compression; per-tool format detection), `tokens.rs`/`stats.rs`. Git URLs passed as `path` are shallow-cloned (`is_git_url`).
 
-Retrieval quality is tracked by the 100-query eval in `docs/eval_set_100.json`, with results in `docs/benchmark_100.md` and the README Benchmarks section. Re-check it when changing chunking, ranking, or the encoder.
+Retrieval quality is tracked by the 100-query eval in `docs/eval_set_100.json`, with results in `docs/benchmark_100.md` and the README Benchmarks section. Re-check it when changing chunking, ranking, or either model: `python3 scripts/bench.py <binary> <repo> docs/eval_set_100.json`.
 
 ## Using themble in this repo
 

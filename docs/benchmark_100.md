@@ -1,61 +1,46 @@
 # themble 100-query benchmark
 
-- Binary: `/Users/hunsangjo/.cargo/bin/semble_rs`
-- Project: `/Volumes/SAMSUNG/apps/projects/semble`
-- Queries: **100**
+Dense `minishlab/blink-code-16M-int8` + sparse `minishlab/shimmer` (current) vs dense + BM25 (previous).
+Corpus: snapshot of this repo at a348f06 (`git archive`), so both runs index identical code.
+Reproduce: `python3 scripts/bench.py <themble-binary> <repo> docs/eval_set_100.json`.
 
 ## Summary
 
-| Metric | Score |
-|---|---|
-| Recall@1 | **75/100 = 75.0%** |
-| Recall@5 | **97/100 = 97.0%** |
-| Recall@10 | **100/100 = 100.0%** |
-| MRR | **0.8417** |
-| Median query time | 163 ms |
-| P95 query time | 187 ms |
+| Metric | BM25 + dense | Shimmer sparse + dense |
+|---|---|---|
+| Recall@1 | 78% | **82%** |
+| Recall@5 | 97% | 97% |
+| Recall@10 | 99% | 99% |
+| MRR | 0.859 | **0.875** |
+| Median query time | 116 ms | 121 ms |
 
-## Per-category
+## Per-category (R@1 / MRR)
 
-| Category | n | R@1 | R@5 | R@10 | MRR |
-|---|---|---|---|---|---|
-| acronym | 10 | 6/10 (60%) | 9/10 (90%) | 10/10 (100%) | 0.710 |
-| exact_symbol | 30 | 29/30 (97%) | 30/30 (100%) | 30/30 (100%) | 0.983 |
-| korean | 10 | 3/10 (30%) | 8/10 (80%) | 10/10 (100%) | 0.495 |
-| nl_feature | 40 | 30/40 (75%) | 40/40 (100%) | 40/40 (100%) | 0.857 |
-| scenario | 10 | 7/10 (70%) | 10/10 (100%) | 10/10 (100%) | 0.833 |
+| Category | n | BM25 + dense | Shimmer sparse + dense |
+|---|---|---|---|
+| exact_symbol | 30 | 93% / 0.967 | **100% / 1.000** |
+| nl_feature | 40 | **85% / 0.910** | 82% / 0.895 |
+| scenario | 10 | 80% / 0.900 | **90% / 0.933** |
+| acronym | 10 | 50% / 0.678 | **60% / 0.728** |
+| korean | 10 | 30% / 0.473 | **40% / 0.506** |
 
-## Failures (rank > 5 or not found in top-10)
+## Indexing + first query (median of 5, includes index build)
 
-### Q79 [acronym] `MRR recall metric`
+| Repo (code + md files) | BM25 time / peak RSS | Sparse time / peak RSS |
+|---|---|---|
+| themble (29) | 142 ms / 79 MB | 147 ms / 79 MB |
+| semble (88) | 215 ms / 79 MB | 209 ms / 79 MB |
+| ripgrep (128) | 484 ms / 100 MB | 427 ms / 99 MB |
+| tokio (853) | 1224 ms / 154 MB | 1033 ms / 143 MB |
 
-- Expected: `src/stats.rs`
-- First-hit rank: **10**
-- Top 5 results:
-  - `src/outline.rs`
-  - `src/digest.rs`
-  - `src/search.rs`
-  - `src/main.rs`
-  - `src/plan.rs`
+Extra one-time download: shimmer 1.3 MB (dense model 17 MB).
 
-### Q83 [korean] `검색 결과 점수 필터링`
+## Identifier pre-splitting
 
-- Expected: `src/search.rs`
-- First-hit rank: **9**
-- Top 5 results:
-  - `src/digest.rs`
-  - `src/outline.rs`
-  - `src/tokens.rs`
-  - `src/ranking/penalties.rs`
-  - `src/filter.rs`
+Feeding shimmer camelCase/snake_case-split text (the old BM25 tokenizer) gave MRR 0.876 vs 0.875 raw at +8 ms/query, so it is not used.
 
-### Q85 [korean] `트리시터 청크 분할`
+## Failures (rank > 5 or not in top-10), same for both
 
-- Expected: `src/chunking.rs`
-- First-hit rank: **7**
-- Top 5 results:
-  - `src/digest.rs`
-  - `src/outline.rs`
-  - `src/tokens.rs`
-  - `src/filter.rs`
-  - `src/plan.rs`
+- (83, 'korean', '검색 결과 점수 필터링', 7)
+- (86, 'korean', '빌드 출력 압축 진행 라인 제거', 6)
+- (89, 'korean', '탐색 계획 신뢰도 후보 파일', None)

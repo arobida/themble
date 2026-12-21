@@ -1,4 +1,4 @@
-<!-- Keywords: 코드 검색, 시맨틱 코드 검색, AI 에이전트, LLM, BM25, 임베딩, tree-sitter, AST, 의존성 그래프, 영향 분석, Rust, CLI, Claude Code, Codex, Cursor, grep 대체, 토큰 절감, potion-code, model2vec, 하이브리드 검색, RRF, 빌드 출력 압축, CI 로그 압축, 한글 코드 검색, korean code search -->
+<!-- Keywords: 코드 검색, 시맨틱 코드 검색, AI 에이전트, LLM, 학습형 sparse 검색, 임베딩, tree-sitter, AST, 의존성 그래프, 영향 분석, Rust, CLI, Claude Code, Codex, Cursor, grep 대체, 토큰 절감, potion-code, model2vec, 하이브리드 검색, RRF, 빌드 출력 압축, CI 로그 압축, 한글 코드 검색, korean code search -->
 
 <h2 align="center"> themble<br/> 에이전트를 위한 빠르고 정확한 코드 검색 — Rust로<br/> <sub>grep / cat / read / ls 대체 + 빌드 / CI 출력 압축. 최대 <b>-99%</b> 토큰.</sub> </h2>
 
@@ -24,7 +24,7 @@
 
 </div>
 
-`themble`는 [MinishLab/semble](https://github.com/MinishLab/semble)의 Rust 포팅 + 확장판으로, AI 코딩 에이전트를 위해 설계되었습니다. 에이전트가 필요로 하는 정확한 코드 청크만 반환하고, `ls -R` 대신 토큰이 저렴한 코드베이스 트리를 출력하며, 3 MB CI 로그를 35 KB로 압축합니다. 단일 Rust 바이너리, daemon 없음, API key 없음, GPU 불필요. BM25 + [Model2Vec](https://github.com/MinishLab/model2vec) 정적 임베딩의 하이브리드 검색에 코드 인식 reranking이 더해지고, 의존성 그래프와 AST 청킹, 빌드 / 테스트 / CI 출력을 위한 `digest` 파이프라인을 함께 제공합니다.
+`themble`는 [MinishLab/semble](https://github.com/MinishLab/semble)의 Rust 포팅 + 확장판으로, AI 코딩 에이전트를 위해 설계되었습니다. 에이전트가 필요로 하는 정확한 코드 청크만 반환하고, `ls -R` 대신 토큰이 저렴한 코드베이스 트리를 출력하며, 3 MB CI 로그를 35 KB로 압축합니다. 단일 Rust 바이너리, daemon 없음, API key 없음, GPU 불필요. 학습형 sparse + [Model2Vec](https://github.com/MinishLab/model2vec) 정적 임베딩의 하이브리드 검색에 코드 인식 reranking이 더해지고, 의존성 그래프와 AST 청킹, 빌드 / 테스트 / CI 출력을 위한 `digest` 파이프라인을 함께 제공합니다.
 
 ## 빠른 시작
 
@@ -54,7 +54,7 @@ gh run view <id> --log-failed | themble digest
 
 - **빠름**: 이 저장소(22 파일) 인덱싱 \~150 ms, 1,600 파일 \~10 s. 정적 임베더 — 쿼리 시 transformer forward pass 없음.
 - **토큰 효율**: `tree`는 `ls -R` 대비 **4×–747×** 압축, `--outline`은 `--compact` 대비 **-47%**, `digest`는 실제 GitHub Actions 로그에서 **-98.9%**.
-- **하이브리드 검색**: BM25 + Model2Vec 임베딩을 RRF로 융합 후 정의 / 식별자 stem / 파일 일관성 boost와 노이즈 페널티로 reranking.
+- **하이브리드 검색**: 학습형 sparse (`minishlab/shimmer`) + dense Model2Vec 임베딩을 RRF로 융합 후 정의 / 식별자 stem / 파일 일관성 boost와 노이즈 페널티로 reranking.
 - **의존성 그래프**: `deps` / `impact`가 파일이 import하고 정의하는 것 + 변경 시 영향받는 파일을 표시. Graphviz `--dot` 출력 옵션.
 - **빌드 / CI 압축**: `digest`가 cargo, pnpm/npm/yarn/bun, tsc, pytest, go test, gradle, ruff, mypy, clang/gcc/cmake/make/swiftc, GitHub Actions를 자동 감지.
 - **단일 바이너리**: Python 없음, daemon 없음, API key 없음. CPU에서 동작.
@@ -101,7 +101,7 @@ themble plan "인증 버그 고치기" ./my-project -k 5
 
 ### `--model`
 
-모든 search 계열 명령은 `--model <hf-repo-or-local-path>` 옵션으로 임베더를 교체할 수 있습니다. `THEMBLE_MODEL_PATH` 환경변수가 설정되면 `--model`보다 우선합니다.
+모든 search 계열 명령은 `--model <hf-repo-or-local-path>` 옵션으로 임베더를 교체할 수 있습니다. `THEMBLE_MODEL_PATH` 환경변수가 설정되면 `--model`보다 우선합니다. `THEMBLE_SPARSE_MODEL_PATH`로 sparse 모델을 교체할 수 있습니다 (기본 `minishlab/shimmer`).
 
 ## Tree
 
@@ -215,7 +215,7 @@ gh run view <id> --log-failed | themble digest
 
 ## 구조
 
-`themble`는 `tree-sitter`로 모든 파일을 함수 / 클래스 / 모듈 단위 청크로 분할합니다 (지원 안 되는 언어는 라인 기반 fallback). 그 후 두 개의 보완적 retriever로 쿼리를 채점합니다: 시맨틱 유사도용 정적 [Model2Vec](https://github.com/MinishLab/model2vec) 임베딩 (기본 `minishlab/blink-code-16M-int8`), 그리고 식별자 / API명 매칭용 BM25. 두 점수 리스트는 Reciprocal Rank Fusion으로 융합됩니다.
+`themble`는 `tree-sitter`로 모든 파일을 함수 / 클래스 / 모듈 단위 청크로 분할합니다 (지원 안 되는 언어는 라인 기반 fallback). 그 후 두 개의 보완적 retriever로 쿼리를 채점합니다: 시맨틱 유사도용 정적 [Model2Vec](https://github.com/MinishLab/model2vec) 임베딩 (기본 `minishlab/blink-code-16M-int8`), 그리고 식별자 / API명 매칭용 학습형 sparse 모델 (기본 `minishlab/shimmer`). 두 점수 리스트는 Reciprocal Rank Fusion으로 융합됩니다.
 
 융합 후 코드 인식 신호로 reranking:
 
@@ -237,25 +237,25 @@ gh run view <id> --log-failed | themble digest
 
 ### 검색 품질 — 100-query 벤치마크 (이 저장소)
 
-수동 라벨링된 100개 쿼리, 5개 카테고리: 정확 심볼명, 자연어 기능 설명, 시나리오, 약어, 한국어. 기본 모델 `minishlab/blink-code-16M-int8`.
+수동 라벨링된 100개 쿼리, 5개 카테고리: 정확 심볼명, 자연어 기능 설명, 시나리오, 약어, 한국어. 기본 모델 `minishlab/blink-code-16M-int8` (dense) + `minishlab/shimmer` (sparse).
 
-| Metric | Score |
-| --- | --- |
-| Recall@1 | 70% |
-| Recall@5 | 90% |
-| Recall@10 | 95% |
-| MRR | 0.78 |
-| Median latency | 150 ms / query (cold) |
+| 지표 | BM25 + dense (이전) | Shimmer sparse + dense |
+| --- | --- | --- |
+| Recall@1 | 78% | **82%** |
+| Recall@5 | 97% | 97% |
+| Recall@10 | 99% | 99% |
+| MRR | 0.859 | **0.875** |
+| Median latency | 116 ms | 121 ms |
 
 | Category | n | R@1 | R@5 | R@10 | MRR |
 | --- | --- | --- | --- | --- | --- |
-| exact_symbol | 30 | 93% | 100% | 100% | 0.96 |
-| nl_feature | 40 | 75% | 98% | 100% | 0.83 |
-| scenario | 10 | 70% | 100% | 100% | 0.77 |
-| acronym | 10 | 50% | 70% | 70% | 0.56 |
-| korean | 10 | 10% | 60% | 80% | 0.27 |
+| exact_symbol | 30 | 100% | 100% | 100% | 1.00 |
+| nl_feature | 40 | 82% | 100% | 100% | 0.90 |
+| scenario | 10 | 90% | 100% | 100% | 0.93 |
+| acronym | 10 | 60% | 100% | 100% | 0.73 |
+| korean | 10 | 40% | 70% | 90% | 0.51 |
 
-Query 셋: `docs/eval_set_100.json` · 미스 분석: `docs/benchmark_100.md`.
+재현: `python3 scripts/bench.py <themble 바이너리> <저장소> docs/eval_set_100.json`. Query 셋: `docs/eval_set_100.json` · 미스 분석: `docs/benchmark_100.md`.
 
 ### 인덱싱과 쿼리 latency (저장소 크기별)
 

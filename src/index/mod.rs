@@ -6,7 +6,7 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
-use crate::bm25::Bm25Index;
+use crate::sparse::SparseIndex;
 use crate::encoder::{SemanticIndex, StaticEncoder};
 use crate::graph::DependencyGraph;
 use crate::search::search_hybrid;
@@ -18,7 +18,7 @@ use std::collections::HashSet;
 
 pub struct ThembleIndex {
     encoder: StaticEncoder,
-    bm25_index: Bm25Index,
+    sparse_index: SparseIndex,
     semantic_index: SemanticIndex,
     chunks: Vec<Chunk>,
     #[allow(dead_code)]
@@ -50,7 +50,7 @@ impl ThembleIndex {
             None => StaticEncoder::load(None).context("Failed to load embedding model")?,
         };
 
-        let (bm25_index, semantic_index, chunks, graph) = create_index_from_path(
+        let (sparse_index, semantic_index, chunks, graph) = create_index_from_path(
             &path,
             &encoder,
             extensions,
@@ -64,7 +64,7 @@ impl ThembleIndex {
 
         Ok(Self {
             encoder,
-            bm25_index,
+            sparse_index,
             semantic_index,
             chunks,
             root: Some(path),
@@ -122,7 +122,7 @@ impl ThembleIndex {
             &resolved,
         );
 
-        let (bm25_index, semantic_index, chunks, graph) = match result {
+        let (sparse_index, semantic_index, chunks, graph) = match result {
             Ok(r) => r,
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&tmp_dir);
@@ -136,7 +136,7 @@ impl ThembleIndex {
 
         Ok(Self {
             encoder,
-            bm25_index,
+            sparse_index,
             semantic_index,
             chunks,
             root: None,
@@ -166,7 +166,7 @@ impl ThembleIndex {
             query,
             &self.encoder,
             &self.semantic_index,
-            &self.bm25_index,
+            &self.sparse_index,
             &self.chunks,
             top_k,
             alpha,

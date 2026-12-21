@@ -1,4 +1,4 @@
-pub mod bm25;
+pub mod sparse;
 pub mod chunking;
 pub mod digest;
 pub mod encoder;

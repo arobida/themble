@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 
-use crate::bm25::Bm25Index;
+use crate::sparse::SparseIndex;
 use crate::encoder::{SemanticIndex, StaticEncoder};
 use crate::graph::DependencyGraph;
 use crate::ranking::{apply_query_boost, boost_multi_chunk_files, rerank_topk, resolve_alpha};
-use crate::tokens::tokenize;
 use crate::types::{Chunk, MatchLine, SearchResult};
 
 const RRF_K: f64 = 60.0;
@@ -150,19 +149,15 @@ fn boost_from_graph(scores: &mut HashMap<usize, f64>, chunks: &[Chunk], graph: &
     }
 }
 
-pub fn search_bm25(
+pub fn search_sparse(
     query: &str,
-    bm25_index: &Bm25Index,
+    sparse_index: &SparseIndex,
     chunks: &[Chunk],
     top_k: usize,
     selector: Option<&[usize]>,
 ) -> Vec<SearchResult> {
-    let tokens = tokenize(query);
-    if tokens.is_empty() {
-        return Vec::new();
-    }
     let mask = selector_to_mask(selector, chunks.len());
-    let scores = bm25_index.get_scores(&tokens, mask.as_deref());
+    let scores = sparse_index.get_scores(query, mask.as_deref());
 
     let mut indexed: Vec<(usize, f64)> = scores
         .iter()
@@ -193,7 +188,7 @@ pub fn search_hybrid(
     query: &str,
     encoder: &StaticEncoder,
     semantic_index: &SemanticIndex,
-    bm25_index: &Bm25Index,
+    sparse_index: &SparseIndex,
     chunks: &[Chunk],
     top_k: usize,
     alpha: Option<f64>,
@@ -206,7 +201,7 @@ pub fn search_hybrid(
     let query_embedding = match encoder.encode_single(query) {
         Ok(e) => e,
         Err(_) => {
-            return search_bm25(query, bm25_index, chunks, top_k, selector);
+            return search_sparse(query, sparse_index, chunks, top_k, selector);
         }
     };
     let semantic_results = semantic_index.query(&query_embedding, candidate_count, selector);
@@ -215,10 +210,9 @@ pub fn search_hybrid(
         .map(|&(idx, dist)| (idx, (1.0 - dist) as f64))
         .collect();
 
-    let tokens = tokenize(query);
-    let bm25_scores: HashMap<usize, f64> = if !tokens.is_empty() {
+    let bm25_scores: HashMap<usize, f64> = {
         let mask = selector_to_mask(selector, chunks.len());
-        let raw_scores = bm25_index.get_scores(&tokens, mask.as_deref());
+        let raw_scores = sparse_index.get_scores(query, mask.as_deref());
         let mut indexed: Vec<(usize, f64)> = raw_scores
             .iter()
             .enumerate()
@@ -228,8 +222,6 @@ pub fn search_hybrid(
         indexed.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         indexed.truncate(candidate_count);
         indexed.into_iter().collect()
-    } else {
-        HashMap::new()
     };
 
     let norm_semantic = rrf_scores(&semantic_scores);
