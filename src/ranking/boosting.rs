@@ -4,7 +4,7 @@ use std::path::Path;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-use crate::tokens::split_identifier;
+use crate::tokens::{is_stopword, split_identifier};
 use crate::types::Chunk;
 
 static SYMBOL_QUERY_RE: Lazy<Regex> = Lazy::new(|| {
@@ -82,13 +82,6 @@ static SQL_KEYWORD_BODY: Lazy<String> = Lazy::new(|| {
 const DEFINITION_BOOST_MULTIPLIER: f64 = 3.0;
 const STEM_BOOST_MULTIPLIER: f64 = 1.0;
 const FILE_COHERENCE_BOOST_FRAC: f64 = 0.2;
-
-static STOPWORDS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
-    "a an and are as at be by do does for from has have how if in is it not of on or the to was \
-     what when where which who why with"
-        .split_whitespace()
-        .collect()
-});
 
 pub fn is_symbol_query(query: &str) -> bool {
     SYMBOL_QUERY_RE.is_match(query.trim())
@@ -327,7 +320,7 @@ fn boost_stem_matches(
     let keywords: HashSet<String> = WORD_RE
         .find_iter(query)
         .map(|m| m.as_str().to_lowercase())
-        .filter(|w| w.len() > 2 && !STOPWORDS.contains(w.as_str()))
+        .filter(|w| w.len() > 2 && !is_stopword(w))
         .collect();
     if keywords.is_empty() {
         return;

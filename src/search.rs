@@ -1,9 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::sparse::SparseIndex;
 use crate::encoder::{SemanticIndex, StaticEncoder};
 use crate::graph::DependencyGraph;
 use crate::ranking::{apply_query_boost, boost_multi_chunk_files, rerank_topk, resolve_alpha};
+use crate::tokens::{query_keywords, tokenize};
 use crate::types::{Chunk, MatchLine, SearchResult};
 
 const RRF_K: f64 = 60.0;
@@ -34,19 +35,16 @@ fn selector_to_mask(selector: Option<&[usize]>, size: usize) -> Option<Vec<bool>
 }
 
 fn find_match_lines(chunk: &Chunk, query: &str) -> Vec<MatchLine> {
-    let query_lower = query.to_lowercase();
-    let keywords: Vec<&str> = query_lower
-        .split_whitespace()
-        .filter(|w| w.len() >= 2)
-        .collect();
+    let keywords = query_keywords(query);
     if keywords.is_empty() {
         return Vec::new();
     }
 
     let mut matches = Vec::new();
     for (i, line) in chunk.content.lines().enumerate() {
-        let line_lower = line.to_lowercase();
-        if keywords.iter().any(|kw| line_lower.contains(kw)) {
+        // Match on code-token boundaries, not substring, so "handle" does not hit "handler".
+        let line_tokens: HashSet<String> = tokenize(line).into_iter().collect();
+        if keywords.iter().any(|kw| line_tokens.contains(kw)) {
             matches.push(MatchLine {
                 line: chunk.start_line + i,
                 content: line.trim().to_string(),
@@ -57,12 +55,7 @@ fn find_match_lines(chunk: &Chunk, query: &str) -> Vec<MatchLine> {
 }
 
 fn boost_sibling_chunks(scores: &mut HashMap<usize, f64>, chunks: &[Chunk], query: &str) {
-    let keywords: Vec<String> = query
-        .to_lowercase()
-        .split_whitespace()
-        .filter(|w| w.len() >= 3)
-        .map(String::from)
-        .collect();
+    let keywords = query_keywords(query);
     if keywords.is_empty() {
         return;
     }

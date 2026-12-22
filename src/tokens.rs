@@ -1,7 +1,20 @@
+use std::collections::HashSet;
+
 use once_cell::sync::Lazy;
 use regex::Regex;
 
 static TOKEN_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[\p{L}_][\p{L}\p{N}_]*").unwrap());
+
+static STOPWORDS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
+    "a an and are as at be by do does for from has have how if in is it not of on or the to was \
+     what when where which who why with"
+        .split_whitespace()
+        .collect()
+});
+
+pub fn is_stopword(word: &str) -> bool {
+    STOPWORDS.contains(word)
+}
 
 fn split_camel_case(token: &str) -> Vec<String> {
     let chars: Vec<char> = token.chars().collect();
@@ -68,6 +81,21 @@ pub fn tokenize(text: &str) -> Vec<String> {
     result
 }
 
+/// Meaningful lowercase query tokens: identifiers split, stopwords dropped, deduped.
+pub fn query_keywords(query: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for tok in tokenize(query) {
+        if tok.len() < 2 || is_stopword(&tok) {
+            continue;
+        }
+        if seen.insert(tok.clone()) {
+            out.push(tok);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,5 +144,22 @@ mod tests {
         assert!(tokens.contains(&"sitter".to_string()));
         assert!(tokens.contains(&"기반".to_string()));
         assert!(tokens.contains(&"청킹".to_string()));
+    }
+
+    #[test]
+    fn test_query_keywords_strips_stopwords() {
+        let k = query_keywords("how does the auth token refresh work");
+        assert!(k.contains(&"auth".to_string()));
+        assert!(k.contains(&"token".to_string()));
+        assert!(k.contains(&"refresh".to_string()));
+        assert!(!k.iter().any(|w| w == "how" || w == "does" || w == "the"));
+    }
+
+    #[test]
+    fn test_query_keywords_splits_identifiers() {
+        let k = query_keywords("refreshToken handler");
+        assert!(k.contains(&"refresh".to_string()));
+        assert!(k.contains(&"token".to_string()));
+        assert!(k.contains(&"handler".to_string()));
     }
 }
