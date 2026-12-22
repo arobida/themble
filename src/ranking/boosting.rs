@@ -38,6 +38,7 @@ const DEFINITION_KEYWORDS: &[&str] = &[
     "defmodule",
     "def",
     "interface",
+    "@interface",
     "struct",
     "enum",
     "trait",
@@ -430,6 +431,13 @@ mod tests {
         assert!(sql.is_match("create table MySymbol (id int)"));
         assert!(!general.is_match("MySymbol()"));
         assert!(!general.is_match("struct MySymbolExtra;"));
+    }
+
+    #[test]
+    fn java_annotation_declaration_is_a_definition() {
+        let (general, _) = definition_regexes("SerializedName").unwrap();
+        assert!(general.is_match("public @interface SerializedName {"));
+        assert!(!general.is_match("@SerializedName(\"id\") String id;"));
     }
 
     #[test]
