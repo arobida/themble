@@ -1,3 +1,4 @@
+mod cache;
 pub mod create;
 
 use std::collections::HashMap;
@@ -6,15 +7,65 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
-use crate::sparse::SparseIndex;
 use crate::encoder::{SemanticIndex, StaticEncoder};
 use crate::graph::DependencyGraph;
 use crate::search::search_hybrid;
+use crate::sparse::SparseIndex;
 use crate::stats::save_search_stats;
 use crate::types::{CallType, Chunk, IndexStats, SearchResult};
 use create::create_index_from_path;
 
 use std::collections::HashSet;
+
+pub struct StructuralIndex {
+    chunks: Vec<Chunk>,
+    graph: DependencyGraph,
+}
+
+fn clone_repo(url: &str, branch: Option<&str>) -> Result<tempfile::TempDir> {
+    let dir = tempfile::tempdir()?;
+    let mut cmd = Command::new("git");
+    cmd.args(["clone", "--depth", "1"]);
+    if let Some(branch) = branch {
+        cmd.args(["--branch", branch]);
+    }
+    let output = cmd
+        .args(["--", url])
+        .arg(dir.path())
+        .output()
+        .context("running git clone")?;
+    if !output.status.success() {
+        bail!(
+            "git clone failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    Ok(dir)
+}
+
+impl StructuralIndex {
+    pub fn from_path(path: &str, include_text_files: bool) -> Result<Self> {
+        Self::build(Path::new(path), include_text_files, true)
+    }
+    pub fn from_git(url: &str, include_text_files: bool) -> Result<Self> {
+        let dir = clone_repo(url, None)?;
+        Self::build(dir.path(), include_text_files, false)
+    }
+    fn build(path: &Path, text: bool, local: bool) -> Result<Self> {
+        let root = path.canonicalize().context("Failed to resolve path")?;
+        let (chunks, graph, ()) =
+            create::refresh(&root, &root, None, None, text, local, |_, _| {
+                Ok(create::Stage::default())
+            })?;
+        Ok(Self { chunks, graph })
+    }
+    pub fn chunks(&self) -> &[Chunk] {
+        &self.chunks
+    }
+    pub fn graph(&self) -> &DependencyGraph {
+        &self.graph
+    }
+}
 
 pub struct ThembleIndex {
     encoder: StaticEncoder,
@@ -59,7 +110,7 @@ impl ThembleIndex {
             &path,
         )?;
 
-        let file_sizes = compute_file_sizes(&path, &chunks);
+        let file_sizes = compute_file_sizes(&chunks);
         let (file_mapping, language_mapping) = build_mappings(&chunks);
 
         Ok(Self {
@@ -83,56 +134,24 @@ impl ThembleIndex {
         ignore: Option<&HashSet<String>>,
         include_text_files: bool,
     ) -> Result<Self> {
-        let tmp_dir = std::env::temp_dir().join(format!("themble-clone-{}", std::process::id()));
-        std::fs::create_dir_all(&tmp_dir)?;
-
-        let mut cmd = Command::new("git");
-        cmd.args(["clone", "--depth", "1"]);
-        if let Some(r) = ref_ {
-            cmd.args(["--branch", r]);
-        }
-        cmd.args(["--", url, &tmp_dir.to_string_lossy()]);
-        cmd.stdin(std::process::Stdio::null());
-        cmd.stdout(std::process::Stdio::null());
-        cmd.stderr(std::process::Stdio::piped());
-
-        let output = cmd.output().map_err(|e| {
-            let _ = std::fs::remove_dir_all(&tmp_dir);
-            anyhow::anyhow!("git is not installed or not on PATH: {e}")
-        })?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let _ = std::fs::remove_dir_all(&tmp_dir);
-            bail!("git clone failed for {url:?}:\n{}", stderr.trim());
-        }
-
+        let dir = clone_repo(url, ref_)?;
         let encoder = match encoder {
             Some(e) => e,
             None => StaticEncoder::load(None).context("Failed to load embedding model")?,
         };
 
-        let resolved = tmp_dir.canonicalize().unwrap_or_else(|_| tmp_dir.clone());
-        let result = create_index_from_path(
+        let resolved = dir.path().canonicalize()?;
+        let (chunks, graph, (sparse_index, semantic_index)) = create::refresh(
             &resolved,
-            &encoder,
+            &resolved,
             extensions,
             ignore,
             include_text_files,
-            &resolved,
-        );
-
-        let (sparse_index, semantic_index, chunks, graph) = match result {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&tmp_dir);
-                return Err(e);
-            }
-        };
-
-        let file_sizes = compute_file_sizes(&resolved, &chunks);
+            false,
+            |chunks, snapshot| create::encode(chunks, snapshot, &encoder),
+        )?;
+        let file_sizes = compute_file_sizes(&chunks);
         let (file_mapping, language_mapping) = build_mappings(&chunks);
-        let _ = std::fs::remove_dir_all(&tmp_dir);
 
         Ok(Self {
             encoder,
@@ -160,6 +179,9 @@ impl ThembleIndex {
         }
 
         let selector = self.get_selector(filter_languages, filter_paths);
+        if selector.as_deref() == Some(&[]) {
+            return Vec::new();
+        }
         let selector_ref = selector.as_deref();
 
         let results = search_hybrid(
@@ -172,6 +194,7 @@ impl ThembleIndex {
             alpha,
             selector_ref,
             Some(&self.graph),
+            &self.file_mapping,
         );
 
         save_search_stats(&results, CallType::Search, &self.file_sizes);
@@ -235,40 +258,47 @@ impl ThembleIndex {
         filter_languages: Option<&[String]>,
         filter_paths: Option<&[String]>,
     ) -> Option<Vec<usize>> {
-        let mut indices = Vec::new();
-        if let Some(langs) = filter_languages {
-            for lang in langs {
-                if let Some(ids) = self.language_mapping.get(lang) {
-                    indices.extend(ids);
-                }
+        let lang_indices = filter_languages.map(|langs| {
+            langs
+                .iter()
+                .filter_map(|lang| {
+                    let name = lang.trim().trim_start_matches('.').to_ascii_lowercase();
+                    let probe = format!("file.{name}");
+                    let language =
+                        crate::file_walker::language_for_path(Path::new(&probe)).unwrap_or(&name);
+                    self.language_mapping.get(language)
+                })
+                .flatten()
+                .copied()
+                .collect::<HashSet<_>>()
+        });
+        let path_indices = filter_paths.map(|paths| {
+            paths
+                .iter()
+                .filter_map(|path| self.file_mapping.get(path))
+                .flatten()
+                .copied()
+                .collect::<HashSet<_>>()
+        });
+        let indices = match (lang_indices, path_indices) {
+            (Some(mut langs), Some(paths)) => {
+                langs.retain(|idx| paths.contains(idx));
+                langs
             }
-        }
-        if let Some(paths) = filter_paths {
-            for path in paths {
-                if let Some(ids) = self.file_mapping.get(path) {
-                    indices.extend(ids);
-                }
-            }
-        }
-        if indices.is_empty() {
-            None
-        } else {
-            indices.sort();
-            indices.dedup();
-            Some(indices)
-        }
+            (Some(ids), None) | (None, Some(ids)) => ids,
+            (None, None) => return None,
+        };
+        let mut indices: Vec<_> = indices.into_iter().collect();
+        indices.sort_unstable();
+        Some(indices)
     }
 }
 
-fn compute_file_sizes(root: &Path, chunks: &[Chunk]) -> HashMap<String, usize> {
-    let mut sizes: HashMap<String, usize> = HashMap::new();
+fn compute_file_sizes(chunks: &[Chunk]) -> HashMap<String, usize> {
+    // Chunk spans partition the source. Do not reread files from a later snapshot.
+    let mut sizes = HashMap::new();
     for chunk in chunks {
-        if sizes.contains_key(&chunk.file_path) {
-            continue;
-        }
-        if let Ok(content) = std::fs::read_to_string(root.join(&chunk.file_path)) {
-            sizes.insert(chunk.file_path.clone(), content.len());
-        }
+        *sizes.entry(chunk.file_path.clone()).or_default() += chunk.content.len();
     }
     sizes
 }

@@ -373,6 +373,14 @@ pub fn walk_files(
     extensions: &HashSet<String>,
     ignore_dirs: Option<&HashSet<String>>,
 ) -> Vec<PathBuf> {
+    try_walk_files(root, extensions, ignore_dirs).unwrap_or_default()
+}
+
+pub(crate) fn try_walk_files(
+    root: &Path,
+    extensions: &HashSet<String>,
+    ignore_dirs: Option<&HashSet<String>>,
+) -> anyhow::Result<Vec<PathBuf>> {
     let default_ignored = default_ignored_dirs();
     let all_ignored: HashSet<&str> = default_ignored
         .iter()
@@ -386,11 +394,9 @@ pub fn walk_files(
 
     let mut ob = OverrideBuilder::new(root);
     for dir in &all_ignored {
-        let _ = ob.add(&format!("!**/{dir}"));
+        ob.add(&format!("!**/{dir}"))?;
     }
-    let overrides = ob
-        .build()
-        .unwrap_or_else(|_| OverrideBuilder::new(root).build().unwrap());
+    let overrides = ob.build()?;
 
     let walker = WalkBuilder::new(root)
         .overrides(overrides)
@@ -404,10 +410,10 @@ pub fn walk_files(
 
     let mut files = Vec::new();
     for result in walker {
-        let entry = match result {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
+        let entry = result?;
+        if let Some(error) = entry.error() {
+            anyhow::bail!("{}: {error}", entry.path().display());
+        }
 
         if !entry.file_type().is_some_and(|ft| ft.is_file()) {
             continue;
@@ -425,7 +431,8 @@ pub fn walk_files(
         }
     }
 
-    files
+    files.sort_unstable();
+    Ok(files)
 }
 
 /// Heuristic to skip minified / bundled assets that pollute search results.

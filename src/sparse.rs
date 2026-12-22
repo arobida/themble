@@ -20,16 +20,49 @@ impl SparseIndex {
             .with_context(|| format!("Failed to load sparse model from {path}"))
     }
 
-    pub fn new(model: SparseStaticModel, texts: &[String]) -> Result<Self> {
+    pub fn model_fingerprint() -> Option<String> {
+        let path = std::env::var("THEMBLE_SPARSE_MODEL_PATH")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| DEFAULT_SPARSE_MODEL.to_string());
+        crate::encoder::model_fingerprint(&path)
+    }
+
+    pub fn encode_documents(
+        model: &SparseStaticModel,
+        texts: &[String],
+    ) -> Result<Vec<Vec<(usize, f32)>>> {
         let cfg = *model.config().context("sparse model has no config")?;
-        let rows = model.encode_document(texts, None, cfg.k1, cfg.length_exponent, cfg.pool_exponent)?;
+        let rows =
+            model.encode_document(texts, None, cfg.k1, cfg.length_exponent, cfg.pool_exponent)?;
+        Ok((0..texts.len())
+            .map(|doc| {
+                (rows.indptr[doc]..rows.indptr[doc + 1])
+                    .map(|k| (rows.indices[k] as usize, rows.data[k]))
+                    .collect()
+            })
+            .collect())
+    }
+
+    pub fn from_documents(model: SparseStaticModel, docs: &[Vec<(usize, f32)>]) -> Self {
         let mut postings = vec![Vec::new(); model.dim()];
-        for doc in 0..texts.len() {
-            for k in rows.indptr[doc]..rows.indptr[doc + 1] {
-                postings[rows.indices[k] as usize].push((doc as u32, rows.data[k]));
+        for (doc, row) in docs.iter().enumerate() {
+            for &(token, weight) in row {
+                if let Some(list) = postings.get_mut(token) {
+                    list.push((doc as u32, weight));
+                }
             }
         }
-        Ok(Self { model, postings, num_docs: texts.len() })
+        Self {
+            model,
+            postings,
+            num_docs: docs.len(),
+        }
+    }
+
+    pub fn new(model: SparseStaticModel, texts: &[String]) -> Result<Self> {
+        let docs = Self::encode_documents(&model, texts)?;
+        Ok(Self::from_documents(model, &docs))
     }
 
     pub fn get_scores(&self, query: &str, mask: Option<&[bool]>) -> Vec<f32> {
@@ -38,7 +71,9 @@ impl SparseIndex {
             return scores;
         };
         for k in q.indptr[0]..q.indptr[1] {
-            let Some(list) = self.postings.get(q.indices[k] as usize) else { continue };
+            let Some(list) = self.postings.get(q.indices[k] as usize) else {
+                continue;
+            };
             for &(doc, w) in list {
                 let doc = doc as usize;
                 if mask.is_some_and(|m| doc >= m.len() || !m[doc]) {
@@ -50,4 +85,3 @@ impl SparseIndex {
         scores
     }
 }
-

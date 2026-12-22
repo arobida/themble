@@ -1,13 +1,17 @@
 use std::collections::HashMap;
 use std::fmt;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Chunk {
     pub content: String,
     pub file_path: String,
     pub start_line: usize,
     pub end_line: usize,
     pub language: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub is_test: bool,
 }
 
 impl Chunk {
@@ -24,6 +28,8 @@ impl Chunk {
             start_line,
             end_line,
             language,
+            scope: None,
+            is_test: false,
         }
     }
 

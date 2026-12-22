@@ -22,19 +22,18 @@ fn get_language(name: &str) -> Option<Language> {
     Some(Language::from(lang_fn))
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Symbol {
     pub name: String,
     pub kind: String,
     pub line: usize,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FileNode {
     pub symbols: Vec<Symbol>,
     pub raw_imports: Vec<String>,
     pub depends_on: Vec<String>,
-    #[serde(skip)]
     pub package_name: Option<String>,
     #[serde(skip)]
     pub source: String,
@@ -97,7 +96,8 @@ impl DependencyGraph {
     }
 
     pub fn resolve_dependencies(&mut self) {
-        let all_paths: Vec<String> = self.files.keys().cloned().collect();
+        let mut all_paths: Vec<String> = self.files.keys().cloned().collect();
+        all_paths.sort();
         let file_stems: HashMap<String, Vec<String>> = build_stem_index(&all_paths);
         let file_packages: HashMap<String, Option<String>> = build_package_index(&self.files);
         let symbol_index = build_symbol_index(&self.files);
@@ -106,23 +106,24 @@ impl DependencyGraph {
             .files
             .iter()
             .map(|(fp, node)| {
-                let deps = node
-                    .raw_imports
-                    .iter()
-                    .filter_map(|imp| {
-                        resolve_import(
-                            imp,
-                            fp,
-                            &file_stems,
-                            &file_packages,
-                            &symbol_index,
-                            &all_paths,
-                        )
-                    })
-                    .filter(|dep| dep != fp)
-                    .collect::<HashSet<_>>()
-                    .into_iter()
-                    .collect();
+                let mut found = HashSet::new();
+                let mut visited = HashSet::new();
+                for imp in &node.raw_imports {
+                    follow_import(
+                        imp,
+                        fp,
+                        &self.files,
+                        &file_stems,
+                        &file_packages,
+                        &symbol_index,
+                        &all_paths,
+                        &mut visited,
+                        &mut found,
+                    );
+                }
+                found.remove(fp);
+                let mut deps: Vec<_> = found.into_iter().collect();
+                deps.sort();
                 (fp.clone(), deps)
             })
             .collect();
@@ -145,6 +146,9 @@ impl DependencyGraph {
                     .or_default()
                     .push(fp.clone());
             }
+        }
+        for paths in self.reverse.values_mut() {
+            paths.sort_unstable();
         }
     }
 
@@ -516,8 +520,16 @@ fn extract_imports(source: &str, language: &str, root: &Node) -> Vec<String> {
         match language {
             "rust" => match child.kind() {
                 "use_declaration" => {
-                    if let Some(text) = extract_rust_use_path(source, &child) {
-                        imports.push(text);
+                    if let Some(argument) = child.child_by_field_name("argument") {
+                        let mut paths = Vec::new();
+                        expand_rust_use(&node_text(source, &argument), "", &mut paths);
+                        let public = node_text(source, &child).starts_with("pub");
+                        for (path, name) in paths {
+                            if public {
+                                imports.push(format!("export:{name}={path}"));
+                            }
+                            imports.push(path);
+                        }
                     }
                 }
                 "mod_item" => {
@@ -537,17 +549,55 @@ fn extract_imports(source: &str, language: &str, root: &Node) -> Vec<String> {
                 }
                 "import_from_statement" => {
                     if let Some(name) = child.child_by_field_name("module_name") {
-                        imports.push(node_text(source, &name));
+                        let module = node_text(source, &name);
+                        imports.push(module.clone());
+                        let mut c = child.walk();
+                        for item in child.named_children(&mut c) {
+                            if item.id() == name.id() {
+                                continue;
+                            }
+                            let text = node_text(source, &item);
+                            let mut names = text.split(" as ");
+                            let original = names.next().unwrap_or("").trim();
+                            let exported = names.next().unwrap_or(original).trim();
+                            if !original.is_empty() {
+                                let path = format!("{module}#{original}");
+                                imports.push(path.clone());
+                                imports.push(format!("export:{exported}={path}"));
+                            }
+                        }
                     }
                 }
                 _ => {}
             },
             "javascript" | "typescript" => {
-                if child.kind() == "import_statement" {
+                if matches!(child.kind(), "import_statement" | "export_statement") {
                     if let Some(src) = child.child_by_field_name("source") {
                         let text = node_text(source, &src);
-                        let cleaned = text.trim_matches(|c| c == '\'' || c == '"');
-                        imports.push(cleaned.to_string());
+                        let module = text.trim_matches(|c| c == '\'' || c == '"');
+                        imports.push(module.to_string());
+                        let declaration = node_text(source, &child);
+                        let public = child.kind() == "export_statement";
+                        if let Some((_, rest)) = declaration.split_once('{') {
+                            if let Some((names, _)) = rest.split_once('}') {
+                                for name in names.split(',') {
+                                    let mut parts =
+                                        name.trim().trim_start_matches("type ").split(" as ");
+                                    let original = parts.next().unwrap_or("").trim();
+                                    let exported = parts.next().unwrap_or(original).trim();
+                                    if original.is_empty() {
+                                        continue;
+                                    }
+                                    let path = format!("{module}#{original}");
+                                    imports.push(path.clone());
+                                    if public {
+                                        imports.push(format!("export:{exported}={path}"));
+                                    }
+                                }
+                            }
+                        } else if public && declaration.contains('*') {
+                            imports.push(format!("export:*={module}"));
+                        }
                     }
                 }
             }
@@ -626,6 +676,49 @@ fn extract_imports(source: &str, language: &str, root: &Node) -> Vec<String> {
         }
     }
 
+    if language == "python" {
+        // A static __all__ restricts the public names forwarded by this module.
+        let mut c = root.walk();
+        for statement in root.named_children(&mut c) {
+            if statement.kind() != "expression_statement" {
+                continue;
+            }
+            let Some(assignment) = statement.named_child(0) else {
+                continue;
+            };
+            if assignment.kind() != "assignment" {
+                continue;
+            }
+            let Some(left) = assignment.child_by_field_name("left") else {
+                continue;
+            };
+            if node_text(source, &left) != "__all__" {
+                continue;
+            }
+            let Some(right) = assignment.child_by_field_name("right") else {
+                continue;
+            };
+            if !matches!(right.kind(), "list" | "tuple") {
+                continue;
+            }
+            let mut c = right.walk();
+            let names: HashSet<_> = right
+                .named_children(&mut c)
+                .filter(|n| n.kind() == "string")
+                .map(|n| {
+                    node_text(source, &n)
+                        .trim_matches(|c| c == '\'' || c == '"')
+                        .to_string()
+                })
+                .collect();
+            imports.retain(|entry| {
+                entry
+                    .strip_prefix("export:")
+                    .and_then(|s| s.split_once('='))
+                    .is_none_or(|(name, _)| names.contains(name))
+            });
+        }
+    }
     imports
 }
 
@@ -653,10 +746,8 @@ fn extract_php_use(source: &str, node: &Node, imports: &mut Vec<String>) {
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if child.kind() == "namespace_use_clause" {
-            if let Some(name) =
-                find_child_by_kind(source, &child, "qualified_name").or_else(|| {
-                    find_child_by_kind(source, &child, "name")
-                })
+            if let Some(name) = find_child_by_kind(source, &child, "qualified_name")
+                .or_else(|| find_child_by_kind(source, &child, "name"))
             {
                 imports.push(name);
             }
@@ -719,19 +810,39 @@ fn extract_package(source: &str, language: &str, root: &Node) -> Option<String> 
     None
 }
 
-fn extract_rust_use_path(source: &str, node: &Node) -> Option<String> {
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.kind() == "use_tree"
-            || child.kind() == "scoped_identifier"
-            || child.kind() == "identifier"
-        {
-            return Some(node_text(source, &child));
+fn expand_rust_use(text: &str, prefix: &str, out: &mut Vec<(String, String)>) {
+    let text = text.trim();
+    if let Some(open) = text.find('{') {
+        let base = format!("{prefix}{}", &text[..open]);
+        let body = &text[open + 1..text.rfind('}').unwrap_or(text.len())];
+        let mut depth = 0;
+        let mut start = 0;
+        for (i, c) in body.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                ',' if depth == 0 => {
+                    expand_rust_use(&body[start..i], &base, out);
+                    start = i + 1;
+                }
+                _ => {}
+            }
         }
+        expand_rust_use(&body[start..], &base, out);
+    } else if !text.is_empty() {
+        let mut alias = text.split(" as ");
+        let leaf = alias.next().unwrap().trim();
+        let path = if leaf == "self" {
+            prefix.trim_end_matches("::").to_string()
+        } else {
+            format!("{prefix}{leaf}")
+        };
+        let name = alias
+            .next()
+            .map(str::trim)
+            .unwrap_or_else(|| path.rsplit("::").next().unwrap_or(""));
+        out.push((path.clone(), name.to_string()));
     }
-    let text = node_text(source, node);
-    let trimmed = text.trim_start_matches("use ").trim_end_matches(';').trim();
-    Some(trimmed.to_string())
 }
 
 fn extract_go_imports(source: &str, node: &Node, imports: &mut Vec<String>) {
@@ -862,6 +973,18 @@ fn build_stem_index(paths: &[String]) -> HashMap<String, Vec<String>> {
     for path in paths {
         let p = Path::new(path);
         if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+            if matches!(stem, "mod" | "index" | "__init__") {
+                if let Some(parent) = p
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(|s| s.to_str())
+                {
+                    index
+                        .entry(parent.to_lowercase())
+                        .or_default()
+                        .push(path.clone());
+                }
+            }
             index
                 .entry(stem.to_lowercase())
                 .or_default()
@@ -900,6 +1023,186 @@ fn build_symbol_index(files: &HashMap<String, FileNode>) -> HashMap<String, Vec<
     index
 }
 
+// Re-export metadata lives alongside imports so structural cache round trips retain it.
+fn follow_import(
+    import: &str,
+    source: &str,
+    files: &HashMap<String, FileNode>,
+    stems: &HashMap<String, Vec<String>>,
+    packages: &HashMap<String, Option<String>>,
+    symbols: &HashMap<String, Vec<SymbolCandidate>>,
+    paths: &[String],
+    visited: &mut HashSet<(String, String)>,
+    found: &mut HashSet<String>,
+) {
+    let import = import
+        .strip_prefix("export:")
+        .and_then(|s| s.split_once('=').map(|(_, p)| p))
+        .unwrap_or(import);
+    if !visited.insert((source.to_string(), import.to_string())) {
+        return;
+    }
+    let (module, requested) = import.split_once('#').unwrap_or((import, ""));
+    let submodule = if source.ends_with(".py") && !requested.is_empty() && requested != "*" {
+        let separator = if module.ends_with('.') { "" } else { "." };
+        let candidate = format!("{module}{separator}{requested}");
+        qualified_import(&candidate, source, paths)
+    } else {
+        None
+    };
+    let Some(target) =
+        submodule.or_else(|| resolve_import(module, source, stems, packages, symbols, paths))
+    else {
+        return;
+    };
+    found.insert(target.clone());
+    let requested = if requested.is_empty() && import.contains("::") {
+        import.rsplit("::").next().unwrap_or("")
+    } else {
+        requested
+    };
+    if let Some(node) = files.get(&target) {
+        for entry in &node.raw_imports {
+            if let Some((name, path)) = entry
+                .strip_prefix("export:")
+                .and_then(|s| s.split_once('='))
+            {
+                if requested == "*" || name == "*" || name == requested {
+                    let next = if name == "*" && !requested.is_empty() && requested != "*" {
+                        format!("{path}#{requested}")
+                    } else {
+                        path.to_string()
+                    };
+                    follow_import(
+                        &next, &target, files, stems, packages, symbols, paths, visited, found,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn normalize_module(path: &str) -> String {
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+fn qualified_import(import: &str, source: &str, paths: &[String]) -> Option<String> {
+    let dir = Path::new(source)
+        .parent()
+        .unwrap_or(Path::new(""))
+        .to_string_lossy();
+    let rust = source.ends_with(".rs");
+    let python = source.ends_with(".py");
+    let mut bases = Vec::new();
+    if rust {
+        let root = source.find("/src/").map(|i| &source[..i + 4]).unwrap_or(
+            if source.starts_with("src/") {
+                "src"
+            } else {
+                ""
+            },
+        );
+        let stem = Path::new(source).file_stem()?.to_str()?;
+        let mut local = if matches!(stem, "mod" | "lib" | "main") {
+            dir.to_string()
+        } else {
+            format!("{dir}/{stem}")
+        };
+        let mut rest = import;
+        if let Some(r) = rest.strip_prefix("crate::") {
+            local = root.to_string();
+            rest = r;
+        } else {
+            rest = rest.strip_prefix("self::").unwrap_or(rest);
+            while let Some(r) = rest.strip_prefix("super::") {
+                local = Path::new(&local)
+                    .parent()
+                    .unwrap_or(Path::new(""))
+                    .to_string_lossy()
+                    .into_owned();
+                rest = r;
+            }
+        }
+        bases.push(format!("{local}/{}", rest.replace("::", "/")));
+    } else if python && import.starts_with('.') {
+        let dots = import.chars().take_while(|c| *c == '.').count();
+        let mut local = dir.to_string();
+        for _ in 1..dots {
+            local = Path::new(&local)
+                .parent()
+                .unwrap_or(Path::new(""))
+                .to_string_lossy()
+                .into_owned();
+        }
+        bases.push(format!("{local}/{}", import[dots..].replace('.', "/")));
+    } else if import.starts_with('.') {
+        bases.push(format!("{dir}/{import}"));
+    } else if let Some(rest) = import.strip_prefix("@/") {
+        bases.push(format!("src/{rest}"));
+    } else {
+        let module = if python {
+            import.replace('.', "/")
+        } else {
+            import.to_string()
+        };
+        bases.extend([
+            module.clone(),
+            format!("src/{module}"),
+            format!("{dir}/{module}"),
+        ]);
+    }
+    for base in bases {
+        let mut base = normalize_module(&base);
+        loop {
+            // The snapshot paths are sorted once. Do not scan the entire
+            // repository for every prefix of every import.
+            let suffixes: &[&str] = if rust {
+                &[".rs", "/mod.rs"]
+            } else if python {
+                &[".py", "/__init__.py"]
+            } else {
+                &[
+                    "",
+                    ".ts",
+                    ".tsx",
+                    ".js",
+                    ".jsx",
+                    ".mjs",
+                    ".cjs",
+                    "/index.ts",
+                    "/index.tsx",
+                    "/index.js",
+                    "/index.jsx",
+                ]
+            };
+            for suffix in suffixes {
+                let candidate = format!("{base}{suffix}");
+                if paths.binary_search(&candidate).is_ok() {
+                    return Some(candidate);
+                }
+            }
+            if !rust {
+                break;
+            }
+            let Some((parent, _)) = base.rsplit_once('/') else {
+                break;
+            };
+            base = parent.to_string();
+        }
+    }
+    None
+}
+
 fn resolve_import(
     raw_import: &str,
     source_file: &str,
@@ -908,6 +1211,15 @@ fn resolve_import(
     symbol_index: &HashMap<String, Vec<SymbolCandidate>>,
     all_paths: &[String],
 ) -> Option<String> {
+    if !raw_import.starts_with("mod:") {
+        if let Some(path) = qualified_import(raw_import, source_file, all_paths) {
+            return Some(path);
+        }
+        // Relative paths are exact: never confuse a missing sibling with a similarly named file.
+        if raw_import.starts_with('.') && !raw_import.starts_with("super::") {
+            return None;
+        }
+    }
     // Rust mod declaration: mod:foo → foo.rs or foo/mod.rs in same directory
     if let Some(mod_name) = raw_import.strip_prefix("mod:") {
         let source_dir = Path::new(source_file).parent().unwrap_or(Path::new(""));
@@ -920,9 +1232,9 @@ fn resolve_import(
             .join("mod.rs")
             .to_string_lossy()
             .to_string();
-        for path in all_paths {
-            if *path == candidate1 || *path == candidate2 {
-                return Some(path.clone());
+        for path in [candidate1, candidate2] {
+            if all_paths.binary_search(&path).is_ok() {
+                return Some(path);
             }
         }
         if let Some(candidates) = stem_index.get(&mod_name.to_lowercase()) {
@@ -1148,10 +1460,7 @@ fn emit_dot(title: &str, edges: &[(String, String)], highlight: &[&str]) -> Stri
         nodes.insert(b.clone());
     }
     let mut out = String::new();
-    out.push_str(&format!(
-        "digraph \"{}\" {{\n",
-        title.replace('"', "\\\"")
-    ));
+    out.push_str(&format!("digraph \"{}\" {{\n", title.replace('"', "\\\"")));
     out.push_str("  rankdir=LR;\n");
     out.push_str("  node [shape=box, fontname=\"Helvetica\"];\n");
     let hi: std::collections::HashSet<&str> = highlight.iter().copied().collect();
@@ -1179,6 +1488,106 @@ fn emit_dot(title: &str, edges: &[(String, String)], highlight: &[&str]) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qualified_grouped_reexports_and_cache_roundtrip() {
+        let mut graph = DependencyGraph::new();
+        for (path, source) in [
+            (
+                "src/search.rs",
+                "use crate::a::ranking::{run, nested::{Weight as W}};",
+            ),
+            (
+                "src/a/ranking/mod.rs",
+                "pub use self::{boosting::run, weighting::Weight}; pub mod nested;",
+            ),
+            (
+                "src/a/ranking/nested.rs",
+                "pub use super::weighting::Weight;",
+            ),
+            ("src/a/ranking/boosting.rs", "pub fn run() {}"),
+            ("src/a/ranking/weighting.rs", "pub struct Weight;"),
+            ("src/b/ranking/mod.rs", "pub fn run() {}"),
+        ] {
+            graph.add_file(path, source, "rust");
+        }
+        for node in graph.files.values_mut() {
+            let bytes = serde_json::to_vec(node).unwrap();
+            *node = serde_json::from_slice(&bytes).unwrap();
+            assert!(node.source.is_empty());
+        }
+        graph.resolve_dependencies();
+        assert_eq!(
+            graph.files["src/search.rs"].depends_on,
+            vec![
+                "src/a/ranking/boosting.rs",
+                "src/a/ranking/mod.rs",
+                "src/a/ranking/nested.rs",
+                "src/a/ranking/weighting.rs"
+            ]
+        );
+        assert!(graph
+            .dependents("src/a/ranking/boosting.rs")
+            .contains(&"src/search.rs"));
+    }
+
+    #[test]
+    fn javascript_typescript_reexport_chains_and_cycles() {
+        for (language, ext) in [("javascript", "js"), ("typescript", "ts")] {
+            let mut graph = DependencyGraph::new();
+            graph.add_file(
+                &format!("src/main.{ext}"),
+                "import { execute } from './api';",
+                language,
+            );
+            graph.add_file(
+                &format!("src/api/index.{ext}"),
+                "export { run as execute } from '../impl'; export * from '../cycle';",
+                language,
+            );
+            graph.add_file(
+                &format!("src/impl.{ext}"),
+                "export function run() {}",
+                language,
+            );
+            graph.add_file(
+                &format!("src/cycle.{ext}"),
+                "export * from './api';",
+                language,
+            );
+            graph.add_file(&format!("src/other/api/index.{ext}"), "", language);
+            graph.resolve_dependencies();
+            let deps = &graph.files[&format!("src/main.{ext}")].depends_on;
+            assert!(deps.contains(&format!("src/api/index.{ext}")));
+            assert!(deps.contains(&format!("src/impl.{ext}")));
+            assert!(!deps.contains(&format!("src/other/api/index.{ext}")));
+        }
+    }
+
+    #[test]
+    fn python_package_reexports_and_relative_parent() {
+        let mut graph = DependencyGraph::new();
+        for (path, source) in [
+            ("src/main.py", "from pkg import execute"),
+            (
+                "src/pkg/__init__.py",
+                "from .impl import run as execute\nfrom .other import other\n__all__ = ['execute', 'other']",
+            ),
+            ("src/pkg/impl.py", "def run(): pass"),
+            ("src/pkg/other.py", "def other(): pass"),
+            ("src/pkg/child/client.py", "from .. import execute"),
+            ("src/other/pkg/__init__.py", ""),
+        ] {
+            graph.add_file(path, source, "python");
+        }
+        graph.resolve_dependencies();
+        for path in ["src/main.py", "src/pkg/child/client.py"] {
+            assert_eq!(
+                graph.files[path].depends_on,
+                vec!["src/pkg/__init__.py", "src/pkg/impl.py"]
+            );
+        }
+    }
 
     #[test]
     fn test_rust_symbols_and_imports() {
@@ -1582,7 +1991,10 @@ typealias UserName = String
         let main = graph.files.get("app/main.rb").unwrap();
         let names: Vec<&str> = main.symbols.iter().map(|s| s.name.as_str()).collect();
         assert!(names.contains(&"Greeter"), "missing class: {names:?}");
-        assert!(names.contains(&"standalone"), "missing top-level method: {names:?}");
+        assert!(
+            names.contains(&"standalone"),
+            "missing top-level method: {names:?}"
+        );
         assert_eq!(main.depends_on, vec!["app/helpers.rb".to_string()]);
     }
 
@@ -1601,10 +2013,19 @@ typealias UserName = String
         );
         graph.resolve_dependencies();
 
-        let ctrl = graph.files.get("src/Controller/UserController.php").unwrap();
+        let ctrl = graph
+            .files
+            .get("src/Controller/UserController.php")
+            .unwrap();
         let names: Vec<&str> = ctrl.symbols.iter().map(|s| s.name.as_str()).collect();
-        assert!(names.contains(&"UserController"), "missing class: {names:?}");
-        assert!(names.contains(&"helper"), "missing top-level function: {names:?}");
+        assert!(
+            names.contains(&"UserController"),
+            "missing class: {names:?}"
+        );
+        assert!(
+            names.contains(&"helper"),
+            "missing top-level function: {names:?}"
+        );
     }
 
     #[test]
@@ -1621,6 +2042,9 @@ typealias UserName = String
         let names: Vec<&str> = f.symbols.iter().map(|s| s.name.as_str()).collect();
         assert!(names.contains(&"User"), "missing struct: {names:?}");
         assert!(names.contains(&"Greeter"), "missing class: {names:?}");
-        assert!(names.contains(&"standalone"), "missing top-level func: {names:?}");
+        assert!(
+            names.contains(&"standalone"),
+            "missing top-level func: {names:?}"
+        );
     }
 }

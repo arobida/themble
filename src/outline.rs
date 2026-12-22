@@ -14,7 +14,7 @@ static SIGNATURE_RE: Lazy<Regex> = Lazy::new(|| {
 
 static ARROW_FN_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
-        r"^\s*(?:export\s+(?:default\s+)?)?(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>",
+        r"^\s*(?:export\s+(?:default\s+)?)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>",
     )
     .unwrap()
 });
@@ -24,7 +24,18 @@ fn is_comment_line(line: &str) -> bool {
     t.starts_with("//") || t.starts_with("/*") || t.starts_with("*") || t.starts_with("#")
 }
 
-fn is_definition_line(line: &str) -> bool {
+pub(crate) fn definition_name(line: &str) -> Option<&str> {
+    let tail = if let Some(prefix) = SIGNATURE_RE.find(line) {
+        line[prefix.end()..].trim_start()
+    } else {
+        ARROW_FN_RE.captures(line)?.get(1)?.as_str()
+    };
+    tail.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+        .next()
+        .filter(|name| !name.is_empty())
+}
+
+pub fn is_definition_line(line: &str) -> bool {
     SIGNATURE_RE.is_match(line) || ARROW_FN_RE.is_match(line)
 }
 
@@ -34,7 +45,7 @@ fn is_definition_line(line: &str) -> bool {
 /// (`fn foo(\n    arg: T,\n) -> R {`) are joined into one line up to the
 /// terminating `{`, `;`, or `=>`.
 pub fn extract_signature(content: &str) -> Option<String> {
-    extract_signature_near(content, 1, &[])
+    extract_signature_near(content, 1, &[], None)
 }
 
 /// Extract a signature line, preferring the definition closest *above* the
@@ -50,6 +61,7 @@ pub fn extract_signature_near(
     content: &str,
     chunk_start_line: usize,
     match_lines: &[usize],
+    query: Option<&str>,
 ) -> Option<String> {
     let lines: Vec<&str> = content.lines().collect();
     if lines.is_empty() {
@@ -77,17 +89,34 @@ pub fn extract_signature_near(
         return None;
     }
 
-    let chosen = if let Some(&first_match_abs) = match_lines.first() {
-        let match_rel = first_match_abs.saturating_sub(chunk_start_line);
-        def_indices
-            .iter()
-            .rev()
-            .copied()
-            .find(|&i| i <= match_rel)
-            .unwrap_or(def_indices[0])
-    } else {
-        def_indices[0]
-    };
+    let preferred = query.and_then(|query| {
+        let terms = crate::tokens::query_keywords(query);
+        let mut best = None;
+        let mut best_score = 0;
+        for &i in &def_indices {
+            let Some(name) = definition_name(lines[i]) else {
+                continue;
+            };
+            if terms.iter().any(|term| name.eq_ignore_ascii_case(term)) {
+                return Some(i);
+            }
+            let score = crate::tokens::split_identifier(name)
+                .iter()
+                .filter(|part| terms.contains(part))
+                .count();
+            if score > best_score {
+                best_score = score;
+                best = Some(i);
+            }
+        }
+        best
+    });
+    let chosen = preferred
+        .or_else(|| {
+            let line = match_lines.first()?.saturating_sub(chunk_start_line);
+            def_indices.iter().rev().copied().find(|&i| i <= line)
+        })
+        .unwrap_or(def_indices[0]);
 
     Some(collect_signature(&lines, chosen))
 }
@@ -212,6 +241,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn named_declaration_beats_an_earlier_call() {
+        let code = "pub fn search() { get_selector(); }\nfn get_selector() {}";
+        assert_eq!(
+            extract_signature_near(code, 1, &[1], Some("get_selector")).unwrap(),
+            "fn get_selector() {}"
+        );
+        let code = "def unrelated(): pass\ndef process_chunk(): pass";
+        assert!(
+            extract_signature_near(code, 1, &[1], Some("memoize chunk embedding"))
+                .unwrap()
+                .contains("process_chunk")
+        );
+    }
+
+    #[test]
     fn rust_fn_signature() {
         let code = "    pub fn login(email: &str, password: &str) -> Result<User> {\n        todo!()\n    }\n";
         let sig = extract_signature(code).unwrap();
@@ -275,7 +319,7 @@ mod tests {
         } // chunk line 21..=23
         code.push_str("}\n");
 
-        let sig = extract_signature_near(&code, 100, &[125]).unwrap();
+        let sig = extract_signature_near(&code, 100, &[125], None).unwrap();
         assert!(
             sig.contains("second_one"),
             "expected second_one, got: {sig}"

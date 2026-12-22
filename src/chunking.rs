@@ -4,7 +4,10 @@ use crate::types::Chunk;
 
 const DESIRED_CHUNK_LENGTH_CHARS: usize = 1500;
 
+#[derive(Default)]
 struct ChunkBoundary {
+    scope: Option<String>,
+    is_test: bool,
     start: usize,
     end: usize,
 }
@@ -52,6 +55,8 @@ fn is_definition_node(language: &str, node: &Node) -> bool {
         "javascript" => matches!(
             kind,
             "function_declaration"
+                | "method_definition"
+                | "method_signature"
                 | "class_declaration"
                 | "export_statement"
                 | "lexical_declaration"
@@ -60,6 +65,8 @@ fn is_definition_node(language: &str, node: &Node) -> bool {
         "typescript" => matches!(
             kind,
             "function_declaration"
+                | "method_definition"
+                | "method_signature"
                 | "class_declaration"
                 | "interface_declaration"
                 | "type_alias_declaration"
@@ -107,12 +114,7 @@ fn is_definition_node(language: &str, node: &Node) -> bool {
         ),
         "ruby" => matches!(
             kind,
-            "method"
-                | "singleton_method"
-                | "class"
-                | "module"
-                | "singleton_class"
-                | "assignment"
+            "method" | "singleton_method" | "class" | "module" | "singleton_class" | "assignment"
         ),
         "php" => matches!(
             kind,
@@ -127,6 +129,8 @@ fn is_definition_node(language: &str, node: &Node) -> bool {
         "swift" => matches!(
             kind,
             "function_declaration"
+                | "method_definition"
+                | "method_signature"
                 | "class_declaration"
                 | "protocol_declaration"
                 | "extension_declaration"
@@ -139,147 +143,162 @@ fn is_definition_node(language: &str, node: &Node) -> bool {
     }
 }
 
-fn chunk_with_tree_sitter(source: &str, language: &str) -> Option<Vec<ChunkBoundary>> {
-    let ts_lang = get_language(language)?;
-    let mut parser = Parser::new();
-    parser.set_language(&ts_lang).ok()?;
-    let tree = parser.parse(source, None)?;
-    let root = tree.root_node();
-
-    let mut def_starts: Vec<usize> = Vec::new();
-    let mut cursor = root.walk();
-
-    for child in root.children(&mut cursor) {
-        if is_definition_node(language, &child) {
-            def_starts.push(child.start_byte());
-        }
-    }
-
-    if def_starts.is_empty() {
-        return None;
-    }
-
-    let mut boundaries = Vec::new();
-
-    for (i, &start) in def_starts.iter().enumerate() {
-        let end = if i + 1 < def_starts.len() {
-            def_starts[i + 1]
-        } else {
-            source.len()
-        };
-
-        // For the first definition, include any leading content (imports, comments)
-        let actual_start = if i == 0 { 0 } else { start };
-
-        if actual_start < end {
-            boundaries.push(ChunkBoundary {
-                start: actual_start,
-                end,
-            });
-        }
-    }
-
-    if boundaries.is_empty() {
-        return None;
-    }
-
-    Some(merge_adjacent_chunks(
-        &boundaries,
-        DESIRED_CHUNK_LENGTH_CHARS,
-    ))
-}
-
-fn merge_adjacent_chunks(chunks: &[ChunkBoundary], desired_length: usize) -> Vec<ChunkBoundary> {
-    if chunks.is_empty() {
-        return Vec::new();
-    }
-
-    let mut merged = Vec::new();
-    let mut current_start = chunks[0].start;
-    let mut current_end = chunks[0].end;
-    let mut current_length = current_end - current_start;
-
-    for group in &chunks[1..] {
-        let length = group.end - group.start;
-
-        if current_length + length > desired_length {
-            merged.push(ChunkBoundary {
-                start: current_start,
-                end: current_end,
-            });
-            current_start = group.start;
-            current_end = group.end;
-            current_length = length;
+fn collect_definitions(
+    parent: Node<'_>,
+    source: &str,
+    language: &str,
+    scope: Option<&str>,
+    inherited_test: bool,
+    out: &mut Vec<ChunkBoundary>,
+) {
+    let mut cursor = parent.walk();
+    let mut attributes = None;
+    let mut annotated = false;
+    for child in parent.named_children(&mut cursor) {
+        if child.kind() == "attribute_item" {
+            attributes.get_or_insert(child.start_byte());
+            let attr = source[child.byte_range()]
+                .split_whitespace()
+                .collect::<String>();
+            annotated |= attr == "#[cfg(test)]" || attr == "#[test]" || attr.ends_with("::test]");
             continue;
         }
-
-        current_end = group.end;
-        current_length += length;
+        if child.kind().ends_with("comment") {
+            continue;
+        }
+        let start = attributes.take().unwrap_or(child.start_byte());
+        let mut is_test = inherited_test || std::mem::take(&mut annotated);
+        if !is_definition_node(language, &child) {
+            continue;
+        }
+        let node = match child.kind() {
+            "export_statement" => child.child_by_field_name("declaration").unwrap_or(child),
+            "decorated_definition" => child.child_by_field_name("definition").unwrap_or(child),
+            _ => child,
+        };
+        is_test |= node.kind() == "mod_item"
+            && node
+                .child_by_field_name("name")
+                .is_some_and(|name| &source[name.byte_range()] == "tests");
+        is_test |= language == "java" && source[child.byte_range()].starts_with("@Test");
+        out.push(ChunkBoundary {
+            start,
+            scope: scope.map(str::to_owned),
+            is_test,
+            ..Default::default()
+        });
+        if matches!(
+            node.kind(),
+            "impl_item"
+                | "mod_item"
+                | "class_definition"
+                | "class_declaration"
+                | "interface_declaration"
+        ) {
+            if let Some(body) = node.child_by_field_name("body") {
+                let header = source[node.start_byte()..body.start_byte()].trim();
+                let mut children = Vec::new();
+                collect_definitions(body, source, language, Some(header), is_test, &mut children);
+                if node.byte_range().len() > DESIRED_CHUNK_LENGTH_CHARS
+                    || children.iter().any(|b| b.is_test != is_test)
+                {
+                    out.extend(children);
+                }
+            }
+        }
     }
+}
 
-    merged.push(ChunkBoundary {
-        start: current_start,
-        end: current_end,
-    });
+fn chunk_with_tree_sitter(source: &str, language: &str) -> Option<Vec<ChunkBoundary>> {
+    let mut parser = Parser::new();
+    parser.set_language(&get_language(language)?).ok()?;
+    let tree = parser.parse(source, None)?;
+    let mut boundaries = Vec::new();
+    collect_definitions(
+        tree.root_node(),
+        source,
+        language,
+        None,
+        false,
+        &mut boundaries,
+    );
+    let first = boundaries.first_mut()?;
+    if first.is_test && !source[..first.start].trim().is_empty() {
+        boundaries.insert(0, ChunkBoundary::default());
+    } else {
+        first.start = 0;
+    }
+    let mut end = source.len();
+    for boundary in boundaries.iter_mut().rev() {
+        boundary.end = end;
+        end = boundary.start;
+    }
+    Some(merge_adjacent_chunks(boundaries))
+}
 
+fn merge_adjacent_chunks(chunks: Vec<ChunkBoundary>) -> Vec<ChunkBoundary> {
+    let mut merged: Vec<ChunkBoundary> = Vec::new();
+    for chunk in chunks {
+        if let Some(prev) = merged.last_mut() {
+            // Keep split members independently reusable after edits to their siblings.
+            if prev.scope.is_none()
+                && chunk.scope.is_none()
+                && prev.is_test == chunk.is_test
+                && chunk.end - prev.start <= DESIRED_CHUNK_LENGTH_CHARS
+            {
+                prev.end = chunk.end;
+                continue;
+            }
+        }
+        merged.push(chunk);
+    }
     merged
 }
 
-fn chunk_lines(text: &str, desired_length: usize) -> Vec<ChunkBoundary> {
-    if text.trim().is_empty() {
-        return Vec::new();
-    }
-
-    let mut lines_as_groups = Vec::new();
-    let mut index = 0;
-    for line in text.split_inclusive('\n') {
-        lines_as_groups.push(ChunkBoundary {
-            start: index,
-            end: index + line.len(),
-        });
-        index += line.len();
-    }
-    if index < text.len() {
-        lines_as_groups.push(ChunkBoundary {
-            start: index,
-            end: text.len(),
-        });
-    }
-
-    merge_adjacent_chunks(&lines_as_groups, desired_length)
+fn chunk_lines(source: &str) -> Vec<ChunkBoundary> {
+    let mut start = 0;
+    merge_adjacent_chunks(
+        source
+            .split_inclusive('\n')
+            .map(|line| {
+                let end = start + line.len();
+                let boundary = ChunkBoundary {
+                    start,
+                    end,
+                    ..Default::default()
+                };
+                start = end;
+                boundary
+            })
+            .collect(),
+    )
 }
 
 pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Vec<Chunk> {
     if source.trim().is_empty() {
         return Vec::new();
     }
-
     let boundaries = language
         .and_then(|lang| chunk_with_tree_sitter(source, lang))
-        .unwrap_or_else(|| chunk_lines(source, DESIRED_CHUNK_LENGTH_CHARS));
-
-    let mut chunks = Vec::new();
-    for boundary in &boundaries {
-        let end_index = boundary.end.max(boundary.start);
-        let text = &source[boundary.start..end_index];
-
-        let start_line = source[..boundary.start].matches('\n').count() + 1;
-        let end_line = if end_index > 0 {
-            source[..end_index].matches('\n').count() + 1
-        } else {
-            1
-        };
-
-        chunks.push(Chunk::new(
-            text.to_string(),
-            file_path.to_string(),
-            start_line,
-            end_line,
-            language.map(String::from),
-        ));
-    }
-
-    chunks
+        .unwrap_or_else(|| chunk_lines(source));
+    let mut line = 1;
+    boundaries
+        .into_iter()
+        .map(|boundary| {
+            let text = &source[boundary.start..boundary.end];
+            let start_line = line;
+            line += text.matches('\n').count();
+            Chunk {
+                content: text.to_owned(),
+                file_path: file_path.to_owned(),
+                language: language.map(str::to_owned),
+                start_line,
+                end_line: line - usize::from(text.ends_with('\n')),
+                scope: boundary.scope,
+                is_test: boundary.is_test,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -518,5 +537,29 @@ func standalone() -> Int {
         assert!(all_content.contains("struct User"));
         assert!(all_content.contains("class Greeter"));
         assert!(all_content.contains("func standalone"));
+    }
+
+    #[test]
+    fn scoped_test_helpers_and_standalone_attributes_preserve_source() {
+        let source = format!("fn prod() {{}}\n#[cfg(test)]\nmod helpers {{\nfn helper() {{ /* {} */ }}\n}}\n#[test]\nfn check() {{}}\nfn live() {{}}\n", "α".repeat(1600));
+        let chunks = chunk_source(&source, "lib.rs", Some("rust"));
+        assert_eq!(
+            chunks
+                .iter()
+                .map(|c| c.content.as_str())
+                .collect::<String>(),
+            source
+        );
+        let helper = chunks
+            .iter()
+            .find(|c| c.content.contains("fn helper"))
+            .unwrap();
+        assert_eq!(helper.scope.as_deref(), Some("mod helpers"));
+        assert!(helper.is_test);
+        assert_eq!(helper.start_line, 4);
+        assert!(chunks
+            .iter()
+            .any(|c| c.content.contains("fn check") && c.is_test));
+        assert!(!chunks.first().unwrap().is_test && !chunks.last().unwrap().is_test);
     }
 }

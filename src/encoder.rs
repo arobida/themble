@@ -7,6 +7,7 @@ const DEFAULT_MODEL_NAME: &str = "minishlab/blink-code-16M-int8";
 pub struct StaticEncoder {
     model: StaticModel,
     model_name: String,
+    fingerprint: Option<String>,
     dim: usize,
 }
 
@@ -21,11 +22,21 @@ impl StaticEncoder {
         let model = StaticModel::from_pretrained(&path_or_repo, None, None, None)
             .with_context(|| format!("Failed to load model from {path_or_repo}"))?;
         let dim = model.encode_single("a").len();
-        Ok(Self { model, model_name: path_or_repo, dim })
+        let fingerprint = model_fingerprint(&path_or_repo);
+        Ok(Self {
+            model,
+            model_name: path_or_repo,
+            dim,
+            fingerprint,
+        })
     }
 
     pub fn model_name(&self) -> &str {
         &self.model_name
+    }
+
+    pub(crate) fn fingerprint(&self) -> Option<String> {
+        self.fingerprint.clone()
     }
 
     pub fn embedding_dim(&self) -> usize {
@@ -46,6 +57,27 @@ impl StaticEncoder {
         let flat: Vec<f32> = vecs.into_iter().flatten().collect();
         Array2::from_shape_vec((n, self.dim), flat).context("Failed to reshape embeddings")
     }
+}
+
+pub(crate) fn model_fingerprint(model: &str) -> Option<String> {
+    // Match model2vec's default Hub client: resolve refs/main, not an arbitrary
+    // snapshot. Unsupported layouts can still search without vector reuse.
+    let local = std::path::Path::new(model);
+    let repo = hf_hub::Cache::default().model(model.to_owned());
+    let mut hash = blake3::Hasher::new();
+    hash.update(model.as_bytes());
+    for name in ["config.json", "tokenizer.json", "model.safetensors"] {
+        let path = if local.is_dir() {
+            local.join(name)
+        } else {
+            repo.get(name)?
+        };
+        let mut file = std::fs::File::open(path).ok()?;
+        hash.update(name.as_bytes())
+            .update(&file.metadata().ok()?.len().to_le_bytes());
+        hash.update_reader(&mut file).ok()?;
+    }
+    Some(hash.finalize().to_hex().to_string())
 }
 
 pub struct SemanticIndex {
@@ -76,6 +108,8 @@ impl SemanticIndex {
             query_embedding.clone()
         };
 
+        let by_distance =
+            |a: &(usize, f32), b: &(usize, f32)| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0));
         if let Some(selector) = selector {
             let mut dists: Vec<(usize, f32)> = selector
                 .iter()
@@ -85,7 +119,7 @@ impl SemanticIndex {
                     (idx, 1.0 - sim)
                 })
                 .collect();
-            dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            dists.sort_by(by_distance);
             dists.truncate(k);
             dists
         } else {
@@ -96,12 +130,10 @@ impl SemanticIndex {
                 .map(|(idx, &sim)| (idx, 1.0 - sim))
                 .collect();
             if k < dists.len() {
-                dists.select_nth_unstable_by(k, |a, b| {
-                    a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
-                });
+                dists.select_nth_unstable_by(k, by_distance);
                 dists.truncate(k);
             }
-            dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            dists.sort_by(by_distance);
             dists
         }
     }

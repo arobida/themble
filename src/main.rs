@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use themble::digest::{self, Format};
 use themble::encoder::StaticEncoder;
 use themble::filter::smart_strip;
-use themble::index::ThembleIndex;
+use themble::index::{StructuralIndex, ThembleIndex};
 use themble::outline::extract_signature_near;
 use themble::plan::{build_plan, print_plan};
 use themble::stats::format_savings_report;
@@ -43,6 +43,12 @@ enum Commands {
         /// Output as JSON (for agent/tool integration)
         #[arg(long)]
         json: bool,
+        /// Languages or extensions (comma-separated, e.g. rust,py)
+        #[arg(long, value_delimiter = ',')]
+        lang: Option<Vec<String>>,
+        /// Relative files or directories (comma-separated)
+        #[arg(long = "path", visible_alias = "path-filter", value_delimiter = ',')]
+        path_filter: Option<Vec<String>>,
         /// Compact output: file paths, scores, and match lines only (minimal tokens)
         #[arg(long)]
         compact: bool,
@@ -222,7 +228,7 @@ fn main() {
             lang,
             include_text_files,
         } => {
-            let index = build_index(&path, include_text_files, None);
+            let index = build_structural(&path, include_text_files);
             let opts = TreeOptions {
                 dirs_only,
                 max_depth,
@@ -353,7 +359,7 @@ fn main() {
             tree,
             max_depth,
         } => {
-            let index = build_index(&path, false, None);
+            let index = build_structural(&path, false);
             let graph = index.graph();
 
             if dot {
@@ -428,7 +434,7 @@ fn main() {
             tree,
             max_depth,
         } => {
-            let index = build_index(&path, false, None);
+            let index = build_structural(&path, false);
             let graph = index.graph();
 
             if dot {
@@ -483,6 +489,8 @@ fn main() {
         }
         Commands::Search {
             query,
+            lang,
+            path_filter,
             path,
             top_k,
             include_text_files,
@@ -495,13 +503,35 @@ fn main() {
         } => {
             let index = build_index(&path, include_text_files, model.as_deref());
 
-            let results = index.search(query.as_str(), top_k, None, None, None);
+            // Expand directories here; the library's filter_paths remains exact.
+            let paths = path_filter.map(|prefixes| {
+                let mut files: Vec<String> = Vec::new();
+                for chunk in index.chunks() {
+                    let file = std::path::Path::new(&chunk.file_path);
+                    if files.last() != Some(&chunk.file_path)
+                        && prefixes.iter().any(|p| {
+                            !p.is_empty()
+                                && (p == "." || file.starts_with(p.strip_prefix("./").unwrap_or(p)))
+                        })
+                    {
+                        files.push(chunk.file_path.clone());
+                    }
+                }
+                files
+            });
+            let results = index.search(
+                query.as_str(),
+                top_k,
+                None,
+                lang.as_deref(),
+                paths.as_deref(),
+            );
             if outline {
-                print_outline(&results);
+                print_outline(&query, &results);
             } else if group {
                 print_grouped(&results);
             } else if compact {
-                print_compact(&results);
+                print_compact(&query, &results);
             } else if json && strip {
                 print_json_stripped(&results);
             } else if json {
@@ -549,23 +579,41 @@ fn main() {
     }
 }
 
-fn print_compact(results: &[SearchResult]) {
+fn print_compact(query: &str, results: &[SearchResult]) {
     for r in results {
         println!(
             "{:.4}\t{}:{}-{}",
             r.score, r.chunk.file_path, r.chunk.start_line, r.chunk.end_line
         );
-        for ml in &r.match_lines {
-            println!("  L{}:\t{}", ml.line, truncate_line(&ml.content, 120));
+        if r.match_lines.is_empty() {
+            let preview =
+                extract_signature_near(&r.chunk.content, r.chunk.start_line, &[], Some(query));
+            if let Some(preview) = preview {
+                let label = if themble::outline::is_definition_line(&preview) {
+                    "sig"
+                } else {
+                    "preview"
+                };
+                println!("  {label}:\t{}", truncate_line(&preview, 120));
+            }
+        } else {
+            for ml in &r.match_lines {
+                println!("  L{}:\t{}", ml.line, truncate_line(&ml.content, 120));
+            }
         }
     }
 }
 
-fn print_outline(results: &[SearchResult]) {
+fn print_outline(query: &str, results: &[SearchResult]) {
     for r in results {
         let match_nums: Vec<usize> = r.match_lines.iter().map(|m| m.line).collect();
-        let sig = extract_signature_near(&r.chunk.content, r.chunk.start_line, &match_nums)
-            .unwrap_or_else(|| format!("(lines {}-{})", r.chunk.start_line, r.chunk.end_line));
+        let sig = extract_signature_near(
+            &r.chunk.content,
+            r.chunk.start_line,
+            &match_nums,
+            Some(query),
+        )
+        .unwrap_or_else(|| format!("(lines {}-{})", r.chunk.start_line, r.chunk.end_line));
         let match_suffix = if r.match_lines.is_empty() {
             String::new()
         } else {
@@ -644,13 +692,26 @@ fn render_dep_tree(
     visited.insert(root.to_string());
     let children = next_files(graph, root, reverse);
     let mut prefix = String::new();
-    walk_dep_tree(graph, &children, &mut visited, &mut prefix, &mut out, 1, max_depth, reverse);
+    walk_dep_tree(
+        graph,
+        &children,
+        &mut visited,
+        &mut prefix,
+        &mut out,
+        1,
+        max_depth,
+        reverse,
+    );
     out
 }
 
 fn next_files(graph: &themble::DependencyGraph, file: &str, reverse: bool) -> Vec<String> {
     if reverse {
-        graph.dependents(file).into_iter().map(String::from).collect()
+        graph
+            .dependents(file)
+            .into_iter()
+            .map(String::from)
+            .collect()
     } else {
         graph
             .deps(file)
@@ -698,7 +759,16 @@ fn walk_dep_tree(
             visited.insert(item.clone());
             let push = if is_last { "    " } else { "│   " };
             prefix.push_str(push);
-            walk_dep_tree(graph, &children, visited, prefix, out, depth + 1, max_depth, reverse);
+            walk_dep_tree(
+                graph,
+                &children,
+                visited,
+                prefix,
+                out,
+                depth + 1,
+                max_depth,
+                reverse,
+            );
             prefix.truncate(prefix.len() - push.len());
             visited.remove(item);
         }
@@ -743,6 +813,18 @@ fn print_json(results: &[SearchResult]) {
         "{}",
         serde_json::to_string(results).unwrap_or_else(|_| "[]".to_string())
     );
+}
+
+fn build_structural(path: &str, include_text_files: bool) -> StructuralIndex {
+    let result = if is_git_url(path) {
+        StructuralIndex::from_git(path, include_text_files)
+    } else {
+        StructuralIndex::from_path(path, include_text_files)
+    };
+    result.unwrap_or_else(|e| {
+        eprintln!("Error: {e:#}");
+        process::exit(1);
+    })
 }
 
 fn build_index(path: &str, include_text_files: bool, model: Option<&str>) -> ThembleIndex {

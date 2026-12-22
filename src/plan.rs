@@ -36,11 +36,13 @@ pub fn build_plan(task: &str, path: &str, top_k: usize, results: &[SearchResult]
         .iter()
         .map(|r| {
             let match_nums: Vec<usize> = r.match_lines.iter().map(|m| m.line).collect();
-            let signature =
-                extract_signature_near(&r.chunk.content, r.chunk.start_line, &match_nums)
-                    .unwrap_or_else(|| {
-                        format!("(lines {}-{})", r.chunk.start_line, r.chunk.end_line)
-                    });
+            let signature = extract_signature_near(
+                &r.chunk.content,
+                r.chunk.start_line,
+                &match_nums,
+                Some(task),
+            )
+            .unwrap_or_else(|| format!("(lines {}-{})", r.chunk.start_line, r.chunk.end_line));
 
             let evidence = best_evidence_line(r, &query_terms);
             let plan_score = adjusted_plan_score(

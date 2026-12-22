@@ -47,9 +47,12 @@ For agent integration (Claude Code, Codex, Cursor), see [Agent integration](#age
 
 ## Search
 
+`--lang` accepts case-insensitive language names and extensions. `--path` (alias `--path-filter`) matches a relative file or directory, not an arbitrary substring. The Rust library's `filter_paths` still requires exact file names. In compact output, `sig:` and `preview:` provide context when there is no literal `L<n>:` match.
+
 ```bash
 themble search "auth flow" ./my-project --outline    # pass 1: structural overview
 themble search "loginWithEmail" ./my-project --compact   # pass 2: matching lines
+themble search "auth" . --lang rust,py --path src,lib     # both filters must match
 themble search "save model" https://github.com/MinishLab/model2vec   # git URL
 ```
 
@@ -88,6 +91,23 @@ themble plan "fix auth flow bug" ./my-project -k 5
 ### `--model`
 
 All search-side commands accept `--model <hf-repo-or-local-path>` to override the default embedder. The `THEMBLE_MODEL_PATH` environment variable, when set, takes precedence over `--model`. `THEMBLE_SPARSE_MODEL_PATH` overrides the sparse model (default `minishlab/shimmer`).
+
+### Local index cache
+
+Local opens walk the current files and hash their contents, including eligible untracked files. They reuse unchanged syntax records and model-specific vectors, then rebuild graph edges and search indexes. `tree`, `deps`, and `impact` need no models. Temporary Git clones are not cached.
+
+The user cache stores paths, spans, scope headers, imports, symbols and vectors, not source bodies. Treat it as private. Set `THEMBLE_CACHE_STATS=1` to print parse and document-encoding counts on stderr. `THEMBLE_CACHE_DIR` overrides the cache base directory; keep it outside the checkout.
+
+To clear the index, stop running `themble` commands and remove only the `index` subdirectory. It is rebuilt on the next open:
+
+```sh
+# macOS
+rm -rf -- "$HOME/Library/Caches/themble/index"
+# Linux
+rm -rf -- "${XDG_CACHE_HOME:-$HOME/.cache}/themble/index"
+```
+
+On Windows the default is `%LOCALAPPDATA%\themble\index`. With a custom base, remove its `index` subdirectory instead.
 
 ## Tree
 
@@ -245,7 +265,7 @@ Reproduce: `python3 scripts/bench.py <themble-binary> <repo> docs/eval_set_100.j
 
 ### Indexing and query latency by repo size
 
-The index is rebuilt every run (no persistent cache).
+These timings predate the incremental index.
 
 | Repo size (code files) | Indexing + first query |
 | --- | --- |

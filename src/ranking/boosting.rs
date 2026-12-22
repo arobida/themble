@@ -87,17 +87,22 @@ pub fn is_symbol_query(query: &str) -> bool {
     SYMBOL_QUERY_RE.is_match(query.trim())
 }
 
-pub fn apply_query_boost(scores: &mut HashMap<usize, f64>, query: &str, chunks: &[Chunk]) {
+pub fn apply_query_boost(
+    scores: &mut HashMap<usize, f64>,
+    query: &str,
+    chunks: &[Chunk],
+    selector_mask: Option<&[bool]>,
+) {
     if scores.is_empty() {
         return;
     }
     let max_score = scores.values().cloned().fold(f64::NEG_INFINITY, f64::max);
 
     if is_symbol_query(query) {
-        boost_symbol_definitions(scores, query, max_score, chunks);
+        boost_symbol_definitions(scores, query, max_score, chunks, selector_mask);
     } else {
         boost_stem_matches(scores, query, max_score, chunks);
-        boost_embedded_symbols(scores, query, max_score, chunks);
+        boost_embedded_symbols(scores, query, max_score, chunks, selector_mask);
     }
 }
 
@@ -113,7 +118,9 @@ pub fn boost_multi_chunk_files(scores: &mut HashMap<usize, f64>, chunks: &[Chunk
     let mut file_sum: HashMap<&str, f64> = HashMap::new();
     let mut best_chunk: HashMap<&str, usize> = HashMap::new();
 
-    for (&idx, &score) in scores.iter() {
+    let mut ordered: Vec<_> = scores.iter().map(|(&idx, &score)| (idx, score)).collect();
+    ordered.sort_by_key(|&(idx, _)| idx);
+    for (idx, score) in ordered {
         let fp = chunks[idx].file_path.as_str();
         *file_sum.entry(fp).or_default() += score;
         let is_best = best_chunk.get(fp).is_none_or(|&prev| score > scores[&prev]);
@@ -142,16 +149,15 @@ fn extract_symbol_name(query: &str) -> &str {
     q
 }
 
-fn chunk_defines_symbol(chunk: &Chunk, symbol_name: &str) -> bool {
+fn definition_regexes(symbol_name: &str) -> Option<(Regex, Regex)> {
     let escaped = regex::escape(symbol_name);
     let ns_prefix = r"(?:[A-Za-z_][A-Za-z0-9_]*(?:\.|::))*";
     let tail = format!(r"\s+{ns_prefix}{escaped}(?:\s|[<({{\[;:]|$)");
 
-    let general = format!(r"(?m)(?:^|\s)(?:{}){tail}", &*DEFINITION_KEYWORD_BODY);
-    let sql = format!(r"(?mi)(?:^|\s)(?:{}){tail}", &*SQL_KEYWORD_BODY);
+    let general = format!(r"(?m)(?:^|\s)(?:{}){tail}", *DEFINITION_KEYWORD_BODY);
+    let sql = format!(r"(?mi)(?:^|\s)(?:{}){tail}", *SQL_KEYWORD_BODY);
 
-    Regex::new(&general).is_ok_and(|re| re.is_match(&chunk.content))
-        || Regex::new(&sql).is_ok_and(|re| re.is_match(&chunk.content))
+    Some((Regex::new(&general).ok()?, Regex::new(&sql).ok()?))
 }
 
 fn stem_matches(stem: &str, name: &str) -> bool {
@@ -162,8 +168,16 @@ fn stem_matches(stem: &str, name: &str) -> bool {
         || stem_norm.trim_end_matches('s') == name
 }
 
-fn definition_tier(chunk: &Chunk, names: &HashSet<String>, boost_unit: f64) -> Option<f64> {
-    if !names.iter().any(|name| chunk_defines_symbol(chunk, name)) {
+fn definition_tier(
+    chunk: &Chunk,
+    names: &HashSet<String>,
+    patterns: &[(Regex, Regex)],
+    boost_unit: f64,
+) -> Option<f64> {
+    if !patterns
+        .iter()
+        .any(|(general, sql)| general.is_match(&chunk.content) || sql.is_match(&chunk.content))
+    {
         return None;
     }
     let stem = Path::new(&chunk.file_path)
@@ -188,9 +202,11 @@ fn scan_non_candidates(
     boost_unit: f64,
     chunks: &[Chunk],
     stem_ok: impl Fn(&str) -> bool,
+    patterns: &[(Regex, Regex)],
+    selector_mask: Option<&[bool]>,
 ) {
     for (idx, chunk) in chunks.iter().enumerate() {
-        if scores.contains_key(&idx) {
+        if selector_mask.is_some_and(|mask| !mask[idx]) || scores.contains_key(&idx) {
             continue;
         }
         let stem = Path::new(&chunk.file_path)
@@ -201,7 +217,7 @@ fn scan_non_candidates(
         if !stem_ok(&stem) {
             continue;
         }
-        if let Some(tier) = definition_tier(chunk, names, boost_unit) {
+        if let Some(tier) = definition_tier(chunk, names, patterns, boost_unit) {
             scores.insert(idx, tier);
         }
     }
@@ -212,6 +228,7 @@ fn boost_symbol_definitions(
     query: &str,
     max_score: f64,
     chunks: &[Chunk],
+    selector_mask: Option<&[bool]>,
 ) {
     let symbol_name = extract_symbol_name(query);
     let mut names = HashSet::new();
@@ -220,19 +237,29 @@ fn boost_symbol_definitions(
         names.insert(query.trim().to_string());
     }
 
+    let patterns: Vec<_> = names
+        .iter()
+        .filter_map(|name| definition_regexes(name))
+        .collect();
     let boost_unit = max_score * DEFINITION_BOOST_MULTIPLIER;
 
     let existing: Vec<usize> = scores.keys().cloned().collect();
     for idx in existing {
-        if let Some(tier) = definition_tier(&chunks[idx], &names, boost_unit) {
+        if let Some(tier) = definition_tier(&chunks[idx], &names, &patterns, boost_unit) {
             *scores.entry(idx).or_default() += tier;
         }
     }
 
     let sym_lower = symbol_name.to_lowercase();
-    scan_non_candidates(scores, &names, boost_unit, chunks, |stem| {
-        stem_matches(stem, &sym_lower)
-    });
+    scan_non_candidates(
+        scores,
+        &names,
+        boost_unit,
+        chunks,
+        |stem| stem_matches(stem, &sym_lower),
+        &patterns,
+        selector_mask,
+    );
 }
 
 fn boost_embedded_symbols(
@@ -240,6 +267,7 @@ fn boost_embedded_symbols(
     query: &str,
     max_score: f64,
     chunks: &[Chunk],
+    selector_mask: Option<&[bool]>,
 ) {
     let names: HashSet<String> = EMBEDDED_SYMBOL_RE
         .find_iter(query)
@@ -249,18 +277,22 @@ fn boost_embedded_symbols(
         return;
     }
 
+    let patterns: Vec<_> = names
+        .iter()
+        .filter_map(|name| definition_regexes(name))
+        .collect();
     let boost_unit = max_score * DEFINITION_BOOST_MULTIPLIER * EMBEDDED_SYMBOL_BOOST_SCALE;
 
     let existing: Vec<usize> = scores.keys().cloned().collect();
     for idx in existing {
-        if let Some(tier) = definition_tier(&chunks[idx], &names, boost_unit) {
+        if let Some(tier) = definition_tier(&chunks[idx], &names, &patterns, boost_unit) {
             *scores.entry(idx).or_default() += tier;
         }
     }
 
     let symbols_lower: HashSet<String> = names.iter().map(|s| s.to_lowercase()).collect();
     for (idx, chunk) in chunks.iter().enumerate() {
-        if scores.contains_key(&idx) {
+        if selector_mask.is_some_and(|mask| !mask[idx]) || scores.contains_key(&idx) {
             continue;
         }
         let stem = Path::new(&chunk.file_path)
@@ -278,7 +310,7 @@ fn boost_embedded_symbols(
         if !matched {
             continue;
         }
-        if let Some(tier) = definition_tier(chunk, &names, boost_unit) {
+        if let Some(tier) = definition_tier(chunk, &names, &patterns, boost_unit) {
             scores.insert(idx, tier);
         }
     }
@@ -360,5 +392,59 @@ fn boost_stem_matches(
                 *scores.entry(idx).or_default() += boost * match_ratio;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbol_and_embedded_expansion_check_masks_before_inserting() {
+        let chunks = vec![
+            Chunk::new("use other::MySymbol;".into(), "seed.rs".into(), 1, 1, None),
+            Chunk::new(
+                "pub struct MySymbol;".into(),
+                "my_symbol.rs".into(),
+                1,
+                1,
+                None,
+            ),
+        ];
+        for query in ["MySymbol", "find MySymbol implementation"] {
+            for allowed in [true, false] {
+                let mut scores = HashMap::from([(0, 1.0)]);
+                apply_query_boost(&mut scores, query, &chunks, Some(&[true, allowed]));
+                assert_eq!(scores.contains_key(&1), allowed, "{query}");
+            }
+            let mut scores = HashMap::from([(0, 1.0)]);
+            apply_query_boost(&mut scores, query, &chunks, None);
+            assert!(scores.contains_key(&1));
+        }
+    }
+
+    #[test]
+    fn compiled_definition_pairs_match_general_and_sql_but_not_calls() {
+        let (general, sql) = definition_regexes("MySymbol").unwrap();
+        assert!(general.is_match("pub struct MySymbol;"));
+        assert!(sql.is_match("create table MySymbol (id int)"));
+        assert!(!general.is_match("MySymbol()"));
+        assert!(!general.is_match("struct MySymbolExtra;"));
+    }
+
+    #[test]
+    fn file_coherence_is_stable_for_ties_and_insertion_order() {
+        let chunks: Vec<_> = (0..3)
+            .map(|_| Chunk::new("fn run() {}".into(), "same.rs".into(), 1, 1, None))
+            .collect();
+        let mut a = HashMap::from([(0, 1.0), (1, 1.0), (2, 0.1)]);
+        let mut b = HashMap::new();
+        for idx in [2, 1, 0] {
+            b.insert(idx, a[&idx]);
+        }
+        boost_multi_chunk_files(&mut a, &chunks);
+        boost_multi_chunk_files(&mut b, &chunks);
+        assert_eq!(a, b);
+        assert!(a[&0] > a[&1]);
     }
 }

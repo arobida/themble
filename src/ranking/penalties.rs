@@ -67,11 +67,21 @@ pub fn rerank_topk(
     chunks: &[Chunk],
     top_k: usize,
     penalise_paths: bool,
+    query: &str,
 ) -> Vec<(usize, f64)> {
     if scores.is_empty() {
         return Vec::new();
     }
 
+    let explicit_test_intent = query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| {
+            [
+                "test", "tests", "testing", "spec", "assert", "fixture", "mock",
+            ]
+            .contains(&word)
+        });
     let mut penalty_cache: HashMap<&str, f64> = HashMap::new();
     let mut penalised: Vec<(usize, f64)> = Vec::with_capacity(scores.len());
 
@@ -84,10 +94,15 @@ pub fn rerank_topk(
         } else {
             1.0
         };
-        penalised.push((idx, score * penalty));
+        let test_penalty = if chunks[idx].is_test && !explicit_test_intent {
+            STRONG_PENALTY
+        } else {
+            1.0
+        };
+        penalised.push((idx, score * penalty * test_penalty));
     }
 
-    penalised.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    penalised.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
     let mut file_selected: HashMap<&str, usize> = HashMap::new();
     let mut selected: Vec<(f64, usize)> = Vec::new();
@@ -149,4 +164,31 @@ fn file_path_penalty(file_path: &str) -> f64 {
     }
 
     penalty
+}
+
+#[cfg(test)]
+mod inline_test_penalty_tests {
+    use super::*;
+
+    #[test]
+    fn penalizes_inline_tests_unless_query_requests_tests() {
+        let production = Chunk::new(
+            "fn run() {}".into(),
+            "src/lib.rs".into(),
+            1,
+            1,
+            Some("rust".into()),
+        );
+        let mut test = production.clone();
+        test.content = "fn test_run() {}".into();
+        test.is_test = true;
+        let chunks = vec![production, test];
+        let scores = HashMap::from([(0, 1.0), (1, 1.0)]);
+        let normal = rerank_topk(&scores, &chunks, 2, false, "run");
+        assert_eq!(normal[0].0, 0);
+        assert!(normal[1].1 < normal[0].1);
+        let explicit = rerank_topk(&scores, &chunks, 2, false, "test run");
+        // The second hit still receives the independent same-file discount.
+        assert_eq!(normal[1].1, explicit[1].1 * STRONG_PENALTY);
+    }
 }

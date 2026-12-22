@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use crate::graph::{DependencyGraph, Symbol};
+use crate::graph::DependencyGraph;
 use crate::types::Chunk;
 
 #[derive(Default)]
@@ -127,23 +127,18 @@ fn render_node(
 
 fn top_level_symbols(graph: &DependencyGraph, file_path: &str) -> Option<String> {
     let node = graph.files.get(file_path)?;
-    let names: Vec<String> = node
+    let mut seen = HashSet::new();
+    let names: Vec<_> = node
         .symbols
         .iter()
-        .filter(|s| is_top_level_kind(&s.kind))
-        .take(6)
-        .map(|s: &Symbol| s.name.clone())
+        .filter(|s| is_top_level_kind(&s.kind) && seen.insert(s.name.as_str()))
+        .map(|s| s.name.as_str())
         .collect();
     if names.is_empty() {
         None
     } else {
-        let extra = node
-            .symbols
-            .iter()
-            .filter(|s| is_top_level_kind(&s.kind))
-            .count()
-            .saturating_sub(names.len());
-        let mut s = names.join(", ");
+        let extra = names.len().saturating_sub(6);
+        let mut s = names[..names.len().min(6)].join(", ");
         if extra > 0 {
             s.push_str(&format!(", +{extra}"));
         }
@@ -164,4 +159,35 @@ fn is_top_level_kind(kind: &str) -> bool {
             | "impl"
             | "module"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbols_are_deduplicated_in_declaration_order_before_limit() {
+        let mut graph = DependencyGraph::new();
+        graph.files.insert(
+            "f.rs".into(),
+            crate::graph::FileNode {
+                symbols: ["Foo", "Foo", "Bar", "Baz", "Qux", "Five", "Six"]
+                    .iter()
+                    .map(|name| crate::graph::Symbol {
+                        name: (*name).into(),
+                        kind: "struct".into(),
+                        line: 1,
+                    })
+                    .collect(),
+                raw_imports: vec![],
+                depends_on: vec![],
+                package_name: None,
+                source: String::new(),
+            },
+        );
+        assert_eq!(
+            top_level_symbols(&graph, "f.rs").unwrap(),
+            "Foo, Bar, Baz, Qux, Five, Six"
+        );
+    }
 }

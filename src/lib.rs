@@ -1,4 +1,3 @@
-pub mod sparse;
 pub mod chunking;
 pub mod digest;
 pub mod encoder;
@@ -6,6 +5,8 @@ pub mod file_walker;
 pub mod filter;
 pub mod graph;
 pub mod index;
+pub mod sparse;
+pub use index::StructuralIndex;
 pub mod outline;
 pub mod plan;
 pub mod ranking;
