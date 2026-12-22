@@ -24,11 +24,16 @@ scripts/record_benchmark.sh "themble 100-query eval" \
 scripts/record_benchmark.sh "themble vs semble" \
   "head-to-head retrieval quality" -- \
   python3 scripts/compare_semble.py . docs/eval_set_100.json
+
+scripts/record_benchmark.sh "themble vs semble external" \
+  "head-to-head on pinned outside repos" -- \
+  python3 scripts/compare_semble.py ~/.cache/themble-eval docs/eval_external.json
 ```
 
 ## Related
 
 - `docs/eval_set_100.json` — the 100-query eval set (source of truth)
+- `docs/eval_external.json` — 80 queries over 4 outside repos, cloned at pinned commits on first run; tune on `split:dev`, confirm on `split:holdout`
 - `docs/benchmark_100.md` — historical model-swap comparison (pre-tooling)
 - `scripts/bench.py` — themble solo R@1/5/10 + MRR
 - `scripts/compare_semble.py` — themble vs semble head-to-head

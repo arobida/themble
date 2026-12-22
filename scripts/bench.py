@@ -1,14 +1,15 @@
-"""Usage: python3 bench.py <themble-binary> <corpus-dir> <eval.json>. Prints R@1/5/10, MRR, per-category."""
+"""Usage: python3 bench.py <themble-binary> <corpus-dir> <eval.json>. For docs/eval_external.json, <corpus-dir> is where its repos get cloned. Prints R@1/5/10, MRR, per-category."""
 import json, subprocess, sys, time, statistics
 from collections import defaultdict
+from evalset import load
 
 binary, corpus, eval_path = sys.argv[1:4]
-queries = json.load(open(eval_path))["queries"]
+queries = load(eval_path, corpus)
 stats = defaultdict(lambda: [0, 0, 0, 0, 0.0])  # n, r1, r5, r10, rr
 times, misses = [], []
 for q in queries:
     t = time.perf_counter()
-    out = subprocess.run([binary, "search", q["query"], corpus, "--json", "-k", "10"], capture_output=True, text=True)
+    out = subprocess.run([binary, "search", q["query"], q["corpus"], "--json", "-k", "10"], capture_output=True, text=True)
     times.append(time.perf_counter() - t)
     files = []
     for r in json.loads(out.stdout or "[]"):
@@ -16,7 +17,7 @@ for q in queries:
         if f not in files:
             files.append(f)
     rank = next((i + 1 for i, f in enumerate(files) if f in q["answer_files"]), None)
-    for key in ("all", q["category"]):
+    for key in q["groups"]:
         s = stats[key]
         s[0] += 1
         s[1] += rank == 1

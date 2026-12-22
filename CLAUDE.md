@@ -23,7 +23,7 @@ Search pipeline (the core path):
 
 Other subcommands are mostly independent modules: `tree.rs` (map with top-level symbols), `graph.rs` (`deps` / `impact` import graph, `--dot`), `plan.rs` (candidate starting points with confidence), `digest.rs` (build/test/CI log compression; per-tool format detection), `tokens.rs`/`stats.rs`. Git URLs passed as `path` are shallow-cloned (`is_git_url`).
 
-Retrieval quality is tracked by the 100-query eval in `docs/eval_set_100.json`, with results in `docs/benchmark_100.md` and the README Benchmarks section. Re-check it when changing chunking, ranking, or either model: `python3 scripts/bench.py <binary> <repo> docs/eval_set_100.json`. Head-to-head vs `semble` (both on PATH): `python3 scripts/compare_semble.py . docs/eval_set_100.json`.
+Retrieval quality is tracked by the 100-query eval in `docs/eval_set_100.json`, with results in `docs/benchmark_100.md` and the README Benchmarks section. Re-check it when changing chunking, ranking, or either model: `python3 scripts/bench.py <binary> <repo> docs/eval_set_100.json`. Also run it on outside repos with `~/.cache/themble-eval docs/eval_external.json` as the last two arguments; tune only on its dev split. Head-to-head vs `semble` (both on PATH): `python3 scripts/compare_semble.py . docs/eval_set_100.json`.
 
 ## Using themble in this repo
 

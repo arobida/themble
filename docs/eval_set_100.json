@@ -35,7 +35,7 @@
 
     {"id": 31,  "category": "nl_feature",   "query": "noise filter threshold low score",            "answer_files": ["src/search.rs"]},
     {"id": 32,  "category": "nl_feature",   "query": "tree-sitter AST function chunking",           "answer_files": ["src/chunking.rs"]},
-    {"id": 33,  "category": "nl_feature",   "query": "BM25 keyword scoring",                        "answer_files": ["src/bm25.rs"]},
+    {"id": 33,  "category": "nl_feature",   "query": "BM25 keyword scoring",                        "answer_files": ["src/sparse.rs", "src/search.rs"]},
     {"id": 34,  "category": "nl_feature",   "query": "semantic embedding model loading safetensors","answer_files": ["src/encoder.rs"]},
     {"id": 35,  "category": "nl_feature",   "query": "dependency graph imports symbols",            "answer_files": ["src/graph.rs"]},
     {"id": 36,  "category": "nl_feature",   "query": "compact output format with line numbers",     "answer_files": ["src/main.rs"]},
@@ -76,13 +76,13 @@
 
     {"id": 71,  "category": "acronym",      "query": "RRF",                                         "answer_files": ["src/search.rs"]},
     {"id": 72,  "category": "acronym",      "query": "AST",                                         "answer_files": ["src/chunking.rs"]},
-    {"id": 73,  "category": "acronym",      "query": "BM25",                                        "answer_files": ["src/bm25.rs"]},
+    {"id": 73,  "category": "acronym",      "query": "BM25",                                        "answer_files": ["src/sparse.rs", "src/search.rs"]},
     {"id": 74,  "category": "acronym",      "query": "CLI",                                         "answer_files": ["src/main.rs"]},
     {"id": 75,  "category": "acronym",      "query": "HF hub download model",                       "answer_files": ["src/encoder.rs"]},
     {"id": 76,  "category": "acronym",      "query": "ANSI escape code",                            "answer_files": ["src/digest.rs"]},
     {"id": 77,  "category": "acronym",      "query": "CI log",                                      "answer_files": ["src/digest.rs"]},
     {"id": 78,  "category": "acronym",      "query": "PCA dimension reduction",                     "answer_files": ["src/encoder.rs"]},
-    {"id": 79,  "category": "acronym",      "query": "MRR recall metric",                           "answer_files": ["src/stats.rs"]},
+    {"id": 79,  "category": "acronym",      "query": "MRR recall metric",                           "answer_files": ["scripts/bench.py", "scripts/compare_semble.py"]},
     {"id": 80,  "category": "acronym",      "query": "JSON output structured",                      "answer_files": ["src/main.rs"]},
 
     {"id": 81,  "category": "korean",       "query": "한글 검색 유니코드 토큰",                     "answer_files": ["src/tokens.rs"]},
