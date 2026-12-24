@@ -215,3 +215,61 @@ fn shifted_members_reuse_vectors_and_retain_both_occurrences() {
     let (cold, _) = run(search().env("THEMBLE_CACHE_DIR", repo.0.path().join("isolated")));
     assert_eq!(removed, cold);
 }
+
+#[test]
+fn tsx_cache_is_distinct_in_both_orders() {
+    let source = "export function Card() { return <div>Hello</div>; }\nexport function Footer() { return <footer />; }\n";
+    for (first, second) in [("a.ts", "b.tsx"), ("b.tsx", "a.ts")] {
+        let repo = Fixture::new("tsx");
+        let tree = || run(&mut repo.command(&["tree", ".", "--symbols"]));
+        repo.write(first, source);
+        counts(&tree().1, 1, 0, 0);
+        repo.write(second, source);
+        let (cold, log) = tree();
+        counts(&log, 1, 0, 0);
+        let (warm, log) = tree();
+        counts(&log, 0, 0, 0);
+        assert_eq!(cold, warm);
+        let line = warm.lines().find(|l| l.contains("b.tsx")).unwrap();
+        assert!(line.contains("Card") && line.contains("Footer"), "{warm}");
+    }
+}
+
+#[test]
+#[ignore = "requires the dense and sparse model artifacts"]
+fn tsx_shares_typescript_filter_and_related_search() {
+    let repo = Fixture::new("tsx-related");
+    repo.write(
+        "a.ts",
+        "export const renderCard = (title: string) => title;\n",
+    );
+    repo.write(
+        "b.tsx",
+        "export const renderCard = (title: string) => <div>{title}</div>;\n",
+    );
+    repo.write("c.js", "export const renderCard = title => title;\n");
+    let paths = |args: &[&str]| {
+        let (out, _) = run(&mut repo.command(args));
+        let hits: Vec<Value> = serde_json::from_str(&out).unwrap();
+        let mut names = hits
+            .iter()
+            .map(|hit| hit["chunk"]["file_path"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        paths(&[
+            "search",
+            "renderCard",
+            ".",
+            "--lang",
+            "typescript",
+            "--json"
+        ]),
+        ["a.ts", "b.tsx"]
+    );
+    for (from, to) in [("a.ts", "b.tsx"), ("b.tsx", "a.ts")] {
+        assert_eq!(paths(&["find-related", from, "1", ".", "--json"]), [to]);
+    }
+}

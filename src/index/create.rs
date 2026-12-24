@@ -5,7 +5,7 @@ use std::path::Path;
 use super::cache::{documents, Cache, Parsed, Snapshot};
 use crate::chunking::chunk_source;
 use crate::encoder::{SemanticIndex, StaticEncoder};
-use crate::file_walker::{filter_extensions, language_for_path, try_walk_files};
+use crate::file_walker::{filter_extensions, grammar_id, language_for_path, try_walk_files};
 use crate::graph::DependencyGraph;
 use crate::sparse::SparseIndex;
 use crate::types::Chunk;
@@ -180,7 +180,8 @@ pub(super) fn refresh<T>(
             .context("non-UTF8 file path")?
             .to_owned();
         let lang = language_for_path(&path);
-        let key = format!("{}:{}", lang.unwrap_or(""), blake3::hash(source.as_bytes()));
+        let grammar = grammar_id(&name, lang.unwrap_or(""));
+        let key = format!("{grammar}:{}", blake3::hash(source.as_bytes()));
         if !snapshot.parsed.get(&key).is_some_and(|p| p.valid(&source)) {
             let parts = chunk_source(&source, &name, lang);
             if let Some(lang) = lang {

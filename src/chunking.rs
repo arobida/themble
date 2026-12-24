@@ -1,4 +1,6 @@
-use tree_sitter::{Language, Node, Parser};
+use tree_sitter::{Node, Parser};
+
+use crate::file_walker::parser_language;
 
 use crate::types::Chunk;
 
@@ -10,25 +12,6 @@ struct ChunkBoundary {
     is_test: bool,
     start: usize,
     end: usize,
-}
-
-fn get_language(name: &str) -> Option<Language> {
-    let lang_fn = match name {
-        "rust" => tree_sitter_rust::LANGUAGE,
-        "python" => tree_sitter_python::LANGUAGE,
-        "javascript" => tree_sitter_javascript::LANGUAGE,
-        "typescript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-        "go" => tree_sitter_go::LANGUAGE,
-        "java" => tree_sitter_java::LANGUAGE,
-        "c" => tree_sitter_c::LANGUAGE,
-        "cpp" => tree_sitter_cpp::LANGUAGE,
-        "kotlin" => tree_sitter_kotlin_ng::LANGUAGE,
-        "ruby" => tree_sitter_ruby::LANGUAGE,
-        "php" => tree_sitter_php::LANGUAGE_PHP,
-        "swift" => tree_sitter_swift::LANGUAGE,
-        _ => return None,
-    };
-    Some(Language::from(lang_fn))
 }
 
 fn is_definition_node(language: &str, node: &Node) -> bool {
@@ -209,9 +192,15 @@ fn collect_definitions(
     }
 }
 
-fn chunk_with_tree_sitter(source: &str, language: &str) -> Option<Vec<ChunkBoundary>> {
+fn chunk_with_tree_sitter(
+    source: &str,
+    file_path: &str,
+    language: &str,
+) -> Option<Vec<ChunkBoundary>> {
     let mut parser = Parser::new();
-    parser.set_language(&get_language(language)?).ok()?;
+    parser
+        .set_language(&parser_language(file_path, language)?)
+        .ok()?;
     let tree = parser.parse(source, None)?;
     let mut boundaries = Vec::new();
     collect_definitions(
@@ -279,7 +268,7 @@ pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Ve
         return Vec::new();
     }
     let boundaries = language
-        .and_then(|lang| chunk_with_tree_sitter(source, lang))
+        .and_then(|lang| chunk_with_tree_sitter(source, file_path, lang))
         .unwrap_or_else(|| chunk_lines(source));
     let mut line = 1;
     boundaries
@@ -304,6 +293,34 @@ pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tsx_and_plain_typescript_use_distinct_syntax() {
+        for (path, expression) in [
+            ("card.TSX", "<div>Hello</div>"),
+            ("card.ts", "<string>value"),
+        ] {
+            let padding = "x".repeat(DESIRED_CHUNK_LENGTH_CHARS);
+            let source = format!(
+                "export function Card(value: unknown) {{ /*{padding}*/ return {expression}; }}\n\
+                 export function Footer() {{}}\n"
+            );
+            let mut parser = Parser::new();
+            parser
+                .set_language(&parser_language(path, "typescript").unwrap())
+                .unwrap();
+            assert!(
+                !parser.parse(&source, None).unwrap().root_node().has_error(),
+                "{path}"
+            );
+            let chunks = chunk_source(&source, path, Some("typescript"));
+            assert!(chunks
+                .iter()
+                .all(|c| c.language.as_deref() == Some("typescript")));
+            assert_eq!(chunks.len(), 2);
+            assert!(chunks[1].content.starts_with("export function Footer"));
+        }
+    }
 
     #[test]
     fn test_rust_tree_sitter_chunking_small() {

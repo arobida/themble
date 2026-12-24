@@ -324,6 +324,39 @@ pub fn language_for_path(path: &Path) -> Option<&'static str> {
         .map(|(_, ft)| ft.language)
 }
 
+/// Parser and parsed-cache identity; search still groups TS and TSX as TypeScript.
+pub(crate) fn grammar_id<'a>(file_path: &str, language: &'a str) -> &'a str {
+    if language == "typescript"
+        && Path::new(file_path)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("tsx"))
+    {
+        "tsx"
+    } else {
+        language
+    }
+}
+
+pub(crate) fn parser_language(file_path: &str, language: &str) -> Option<tree_sitter::Language> {
+    let lang_fn = match grammar_id(file_path, language) {
+        "rust" => tree_sitter_rust::LANGUAGE,
+        "python" => tree_sitter_python::LANGUAGE,
+        "javascript" => tree_sitter_javascript::LANGUAGE,
+        "typescript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+        "tsx" => tree_sitter_typescript::LANGUAGE_TSX,
+        "go" => tree_sitter_go::LANGUAGE,
+        "java" => tree_sitter_java::LANGUAGE,
+        "c" => tree_sitter_c::LANGUAGE,
+        "cpp" => tree_sitter_cpp::LANGUAGE,
+        "kotlin" => tree_sitter_kotlin_ng::LANGUAGE,
+        "ruby" => tree_sitter_ruby::LANGUAGE,
+        "php" => tree_sitter_php::LANGUAGE_PHP,
+        "swift" => tree_sitter_swift::LANGUAGE,
+        _ => return None,
+    };
+    Some(tree_sitter::Language::from(lang_fn))
+}
+
 pub fn default_ignored_dirs() -> HashSet<String> {
     [
         ".git",

@@ -1,26 +1,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
-use tree_sitter::{Language, Node, Parser};
+use tree_sitter::{Node, Parser};
 
-fn get_language(name: &str) -> Option<Language> {
-    let lang_fn = match name {
-        "rust" => tree_sitter_rust::LANGUAGE,
-        "python" => tree_sitter_python::LANGUAGE,
-        "javascript" => tree_sitter_javascript::LANGUAGE,
-        "typescript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-        "go" => tree_sitter_go::LANGUAGE,
-        "java" => tree_sitter_java::LANGUAGE,
-        "c" => tree_sitter_c::LANGUAGE,
-        "cpp" => tree_sitter_cpp::LANGUAGE,
-        "kotlin" => tree_sitter_kotlin_ng::LANGUAGE,
-        "ruby" => tree_sitter_ruby::LANGUAGE,
-        "php" => tree_sitter_php::LANGUAGE_PHP,
-        "swift" => tree_sitter_swift::LANGUAGE,
-        _ => return None,
-    };
-    Some(Language::from(lang_fn))
-}
+use crate::file_walker::parser_language;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Symbol {
@@ -65,7 +48,7 @@ impl DependencyGraph {
     }
 
     pub fn add_file(&mut self, file_path: &str, source: &str, language: &str) {
-        let ts_lang = match get_language(language) {
+        let ts_lang = match parser_language(file_path, language) {
             Some(l) => l,
             None => return,
         };
