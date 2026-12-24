@@ -1,0 +1,251 @@
+{
+  "76dfda3dbbe33933fa68700320ad889a3b97aa6a": {
+    "108": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/sessions.py",
+          "symbol": "SessionRedirectMixin.rebuild_auth",
+          "declaration": 309,
+          "required": [
+            324,
+            327
+          ]
+        }
+      ]
+    },
+    "113": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/models.py",
+          "symbol": "RequestEncodingMixin._encode_files",
+          "declaration": 183,
+          "required": [
+            246,
+            249
+          ]
+        }
+      ]
+    },
+    "114": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/models.py",
+          "symbol": "Response.iter_content",
+          "declaration": 914,
+          "required": [
+            939
+          ]
+        }
+      ]
+    },
+    "119": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/sessions.py",
+          "symbol": "SessionRedirectMixin.resolve_redirects",
+          "declaration": 186,
+          "required": [
+            216,
+            217
+          ]
+        }
+      ]
+    }
+  },
+  "7e347144575b042e329f09a3d14110197f6d293a": {
+    "122": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "args.go",
+          "symbol": "cobra.ExactArgs",
+          "declaration": 107,
+          "required": [
+            109,
+            110
+          ]
+        }
+      ]
+    },
+    "127": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "command.go",
+          "symbol": "cobra.Command.SuggestionsFor",
+          "declaration": 863,
+          "required": [
+            867,
+            868,
+            871
+          ]
+        }
+      ]
+    },
+    "128": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "cobra.go",
+          "symbol": "cobra.ld",
+          "declaration": 192,
+          "required": [
+            217,
+            222
+          ]
+        }
+      ]
+    },
+    "132": {
+      "repo": "cobra",
+      "targets": [],
+      "file_only": true
+    }
+  },
+  "599b8d288c51ce2b395bbeb27f2f6f53bef2fbc9": {
+    "150": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/vanilla/shallow.ts",
+          "symbol": "vanilla.shallow",
+          "declaration": 48,
+          "required": [
+            65,
+            70
+          ]
+        }
+      ]
+    },
+    "153": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/react.ts",
+          "symbol": "react.useStore",
+          "declaration": 26,
+          "required": [
+            30,
+            31
+          ]
+        }
+      ]
+    },
+    "158": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/middleware/subscribeWithSelector.ts",
+          "symbol": "subscribeWithSelectorImpl.api.subscribe",
+          "declaration": 51,
+          "required": [
+            58,
+            60
+          ]
+        }
+      ]
+    },
+    "159": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/react/shallow.ts",
+          "symbol": "react.useShallow",
+          "declaration": 4,
+          "required": [
+            8,
+            9,
+            10
+          ]
+        }
+      ]
+    }
+  },
+  "e44a74aa314719656369f5f6773fe0d358f8a8cd": {
+    "167": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/FieldNamingPolicy.java",
+          "symbol": "FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES.translateName",
+          "declaration": 116,
+          "required": [
+            117
+          ]
+        }
+      ]
+    },
+    "173": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/internal/UnsafeAllocator.java",
+          "symbol": "UnsafeAllocator.create.Unsafe.newInstance",
+          "declaration": 62,
+          "required": [
+            64
+          ]
+        },
+        {
+          "path": "gson/src/main/java/com/google/gson/internal/UnsafeAllocator.java",
+          "symbol": "UnsafeAllocator.create.ObjectStreamClass.newInstance",
+          "declaration": 87,
+          "required": [
+            89
+          ]
+        },
+        {
+          "path": "gson/src/main/java/com/google/gson/internal/UnsafeAllocator.java",
+          "symbol": "UnsafeAllocator.create.ObjectInputStream.newInstance",
+          "declaration": 108,
+          "required": [
+            110
+          ]
+        }
+      ]
+    },
+    "175": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/internal/bind/MapTypeAdapterFactory.java",
+          "symbol": "MapTypeAdapterFactory.Adapter.write",
+          "declaration": 240,
+          "required": [
+            264,
+            267,
+            270,
+            271,
+            272
+          ]
+        }
+      ]
+    },
+    "179": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/ToNumberPolicy.java",
+          "symbol": "ToNumberPolicy.DOUBLE.readNumber",
+          "declaration": 48,
+          "required": [
+            49
+          ]
+        },
+        {
+          "path": "gson/src/main/java/com/google/gson/GsonBuilder.java",
+          "symbol": "GsonBuilder.DEFAULT_OBJECT_TO_NUMBER_STRATEGY",
+          "declaration": 106,
+          "required": [
+            106,
+            149
+          ]
+        }
+      ]
+    }
+  }
+}

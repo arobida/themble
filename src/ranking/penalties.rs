@@ -4,6 +4,7 @@ use std::path::Path;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
+use crate::trace::Trace;
 use crate::types::Chunk;
 
 static TEST_FILE_RE: Lazy<Regex> = Lazy::new(|| {
@@ -69,10 +70,17 @@ pub fn rerank_topk(
     penalise_paths: bool,
     query: &str,
 ) -> Vec<(usize, f64)> {
-    if scores.is_empty() {
-        return Vec::new();
-    }
+    rerank_traced(scores, chunks, top_k, penalise_paths, query, &mut None)
+}
 
+pub(crate) fn rerank_traced(
+    scores: &HashMap<usize, f64>,
+    chunks: &[Chunk],
+    top_k: usize,
+    penalise_paths: bool,
+    query: &str,
+    trace: &mut Option<Trace<'_>>,
+) -> Vec<(usize, f64)> {
     let explicit_test_intent = query
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -104,13 +112,22 @@ pub fn rerank_topk(
 
     penalised.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
+    if let Some(t) = trace {
+        t.ordered("rerank", penalised.iter().copied());
+    }
     let mut file_selected: HashMap<&str, usize> = HashMap::new();
     let mut selected: Vec<(f64, usize)> = Vec::new();
     let mut min_selected = f64::INFINITY;
 
+    // Only diagnostics score the tail beyond the early exit. Keep the actual
+    // selection boundary to avoid changing results even for negative scores.
+    let mut stopped = None;
     for &(idx, pen_score) in &penalised {
-        if selected.len() >= top_k && pen_score <= min_selected {
-            break;
+        if stopped.is_none() && selected.len() >= top_k && pen_score <= min_selected {
+            if trace.is_none() {
+                break;
+            }
+            stopped = Some(selected.len());
         }
 
         let fp = chunks[idx].file_path.as_str();
@@ -125,7 +142,7 @@ pub fn rerank_topk(
         selected.push((eff_score, idx));
         *file_selected.entry(fp).or_default() += 1;
 
-        if selected.len() >= top_k {
+        if stopped.is_none() && selected.len() >= top_k {
             min_selected = selected
                 .iter()
                 .map(|(s, _)| *s)
@@ -133,6 +150,17 @@ pub fn rerank_topk(
         }
     }
 
+    if let Some(t) = trace {
+        let mut full = selected.clone();
+        full.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        t.ordered(
+            "saturation",
+            full.into_iter().map(|(score, id)| (id, score)),
+        );
+        if let Some(end) = stopped {
+            selected.truncate(end);
+        }
+    }
     selected.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     selected
         .into_iter()

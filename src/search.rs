@@ -2,9 +2,12 @@ use std::collections::{HashMap, HashSet};
 
 use crate::encoder::{SemanticIndex, StaticEncoder};
 use crate::graph::DependencyGraph;
-use crate::ranking::{apply_query_boost, boost_multi_chunk_files, rerank_topk, resolve_alpha};
+use crate::ranking::{
+    apply_query_boost, boost_multi_chunk_files, penalties::rerank_traced, resolve_alpha,
+};
 use crate::sparse::SparseIndex;
 use crate::tokens::{query_keywords, tokenize};
+use crate::trace::Trace;
 use crate::types::{Chunk, MatchLine, SearchResult};
 
 const RRF_K: f64 = 60.0;
@@ -270,28 +273,78 @@ pub fn search_hybrid(
             return search_sparse(query, sparse_index, chunks, top_k, selector);
         }
     };
-    let semantic_results = semantic_index.query(&query_embedding, candidate_count, selector);
-    let semantic_scores: HashMap<usize, f64> = semantic_results
+    let path = std::env::var_os("THEMBLE_TRACE_PATH")
+        .filter(|p| !p.is_empty())
+        .map(std::path::PathBuf::from);
+    let mut trace = path
+        .as_ref()
+        .map(|_| Trace::new(query, top_k, alpha_weight, candidate_count, chunks));
+    let semantic_results = semantic_index.query(
+        &query_embedding,
+        if trace.is_some() {
+            usize::MAX
+        } else {
+            candidate_count
+        },
+        selector,
+    );
+    let selector_mask = selector_to_mask(selector, chunks.len());
+    let raw_scores = sparse_index.get_scores(query, selector_mask.as_deref());
+    let results = rank_channels(
+        query,
+        chunks,
+        top_k,
+        alpha_weight,
+        candidate_count,
+        selector_mask.as_deref(),
+        graph,
+        file_mapping,
+        &semantic_results,
+        &raw_scores,
+        &mut trace,
+    );
+    if let (Some(t), Some(path)) = (trace, path) {
+        if let Err(e) = t.append(&path) {
+            eprintln!("cannot append search trace {}: {e}", path.display());
+        }
+    }
+    results
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rank_channels(
+    query: &str,
+    chunks: &[Chunk],
+    top_k: usize,
+    alpha_weight: f64,
+    candidate_count: usize,
+    selector_mask: Option<&[bool]>,
+    graph: Option<&DependencyGraph>,
+    file_mapping: &HashMap<String, Vec<usize>>,
+    semantic_results: &[(usize, f32)],
+    raw_scores: &[f32],
+    trace: &mut Option<Trace<'_>>,
+) -> Vec<SearchResult> {
+    let semantic_scores = semantic_results
         .iter()
+        .take(candidate_count)
         .map(|&(idx, dist)| (idx, (1.0 - dist) as f64))
         .collect();
-
-    let selector_mask = selector_to_mask(selector, chunks.len());
-    let bm25_scores: HashMap<usize, f64> = {
-        let raw_scores = sparse_index.get_scores(query, selector_mask.as_deref());
-        let mut indexed: Vec<(usize, f64)> = raw_scores
-            .iter()
-            .enumerate()
-            .filter(|(_, &s)| s > 0.0)
-            .map(|(i, &s)| (i, s as f64))
-            .collect();
-        indexed.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        indexed.truncate(candidate_count);
-        indexed.into_iter().collect()
-    };
-
+    let mut indexed: Vec<(usize, f64)> = raw_scores
+        .iter()
+        .enumerate()
+        .filter(|(_, &s)| s > 0.0)
+        .map(|(i, &s)| (i, s as f64))
+        .collect();
+    indexed.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let bm25_scores = indexed.iter().take(candidate_count).copied().collect();
     let norm_semantic = rrf_scores(&semantic_scores);
     let norm_bm25 = rrf_scores(&bm25_scores);
+    if let Some(t) = trace {
+        t.semantic(semantic_results, &norm_semantic);
+        t.sparse(&indexed, &norm_bm25);
+    }
+    drop(indexed);
 
     let all_indices: std::collections::HashSet<usize> = norm_semantic
         .keys()
@@ -308,30 +361,27 @@ pub fn search_hybrid(
         combined.insert(idx, alpha_weight * sem + (1.0 - alpha_weight) * bm);
     }
 
+    Trace::snapshot(trace, "fusion", &combined);
     boost_multi_chunk_files(&mut combined, chunks);
-    apply_query_boost(&mut combined, query, chunks, selector_mask.as_deref());
-    boost_sibling_chunks(
-        &mut combined,
-        chunks,
-        file_mapping,
-        query,
-        selector_mask.as_deref(),
-    );
+    Trace::snapshot(trace, "file", &combined);
+    apply_query_boost(&mut combined, query, chunks, selector_mask);
+    Trace::snapshot(trace, "query", &combined);
+    boost_sibling_chunks(&mut combined, chunks, file_mapping, query, selector_mask);
 
+    Trace::snapshot(trace, "sibling", &combined);
     if let Some(g) = graph {
-        boost_from_graph(
-            &mut combined,
-            chunks,
-            file_mapping,
-            g,
-            selector_mask.as_deref(),
-        );
+        boost_from_graph(&mut combined, chunks, file_mapping, g, selector_mask);
     }
 
-    let ranked = rerank_topk(&combined, chunks, top_k, alpha_weight < 1.0, query);
+    Trace::snapshot(trace, "graph", &combined);
+    let ranked = rerank_traced(&combined, chunks, top_k, alpha_weight < 1.0, query, trace);
+    if let Some(t) = trace {
+        t.ordered("top_k", ranked.iter().copied());
+    }
 
     let results: Vec<SearchResult> = ranked
-        .into_iter()
+        .iter()
+        .copied()
         .map(|(idx, score)| {
             let match_lines = find_match_lines(&chunks[idx], query);
             SearchResult {
@@ -342,7 +392,12 @@ pub fn search_hybrid(
         })
         .collect();
 
-    filter_low_scores(results)
+    let results = filter_low_scores(results);
+    // The score threshold retains a prefix of the descending ranking.
+    if let Some(t) = trace {
+        t.ordered("filter", ranked.into_iter().take(results.len()));
+    }
+    results
 }
 
 #[cfg(test)]
@@ -351,6 +406,65 @@ mod tests {
 
     fn chunk(content: &str, path: &str, line: usize) -> Chunk {
         Chunk::new(content.into(), path.into(), line, line, Some("rust".into()))
+    }
+
+    #[test]
+    fn trace_tracks_cutoff_reentry_saturation_and_filter_without_changing_hits() {
+        let mut chunks: Vec<_> = (1..=51)
+            .map(|line| chunk("other", "seed.rs", line))
+            .collect();
+        chunks[50].content = "// needle".into();
+        let mapping = HashMap::from([("seed.rs".into(), (0..51).collect())]);
+        let semantic: Vec<_> = (0..51).map(|id| (id, 0.25)).collect();
+        let run = |trace: &mut Option<Trace<'_>>, n| {
+            rank_channels(
+                "needle",
+                &chunks,
+                10,
+                0.5,
+                50,
+                None,
+                None,
+                &mapping,
+                &semantic[..n],
+                &[1.0; 51],
+                trace,
+            )
+        };
+        let plain = run(&mut None, 50);
+        let mut sink = Some(Trace::new("needle", 10, 0.5, 50, &chunks));
+        let traced = run(&mut sink, 51);
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap(),
+            serde_json::to_value(&traced).unwrap()
+        );
+        let doc = serde_json::to_value(sink.unwrap()).unwrap();
+        for channel in ["semantic", "sparse"] {
+            let rows = &doc[channel];
+            assert_eq!(rows[0]["contribution"], 0.5 / 61.0);
+            assert_eq!(rows[50]["id"], 50);
+            assert_eq!(rows[50]["rank"], 51);
+            assert_eq!(rows[50]["contribution"], 0.0);
+        }
+        let stages = doc["stages"].as_array().unwrap();
+        let rows = |name: &str| {
+            stages.iter().find(|s| s["name"] == name).unwrap()["rows"]
+                .as_array()
+                .unwrap()
+        };
+        assert!(!rows("query").iter().any(|r| r["id"] == 50));
+        assert!(rows("sibling").iter().any(|r| r["id"] == 50));
+        assert_eq!(rows("saturation").len(), 51);
+        assert_eq!(
+            rows("saturation")[1]["score"],
+            rows("rerank")[1]["score"].as_f64().unwrap() * 0.5
+        );
+        assert_eq!(rows("top_k").len(), 10);
+        assert!(traced.len() < 10);
+        assert_eq!(rows("filter"), &rows("top_k")[..traced.len()]);
+        for (row, hit) in rows("filter").iter().zip(traced) {
+            assert_eq!(chunks[row["id"].as_u64().unwrap() as usize], hit.chunk);
+        }
     }
 
     #[test]
