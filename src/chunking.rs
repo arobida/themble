@@ -2,12 +2,13 @@ use tree_sitter::{Node, Parser};
 
 use crate::file_walker::parser_language;
 
-use crate::types::Chunk;
+use crate::types::{Chunk, SymbolSpan};
 
 const DESIRED_CHUNK_LENGTH_CHARS: usize = 1500;
 
 #[derive(Default)]
 struct ChunkBoundary {
+    symbols: Vec<SymbolSpan>,
     scope: Option<String>,
     is_test: bool,
     start: usize,
@@ -126,6 +127,28 @@ fn is_definition_node(language: &str, node: &Node) -> bool {
     }
 }
 
+fn leading_doc(source: &str, comment: Node<'_>) -> bool {
+    let text = source[comment.byte_range()].trim_end().to_ascii_lowercase();
+    let before = source[..comment.start_byte()]
+        .rsplit('\n')
+        .next()
+        .unwrap_or("");
+    before.trim().is_empty()
+        && !text.starts_with("//!")
+        && !text.starts_with("/*!")
+        && !text.starts_with("#!")
+        && ![
+            "copyright",
+            "license",
+            "@module",
+            "@file",
+            "@package",
+            "@preserve",
+        ]
+        .iter()
+        .any(|marker| text.contains(marker))
+}
+
 fn collect_definitions(
     parent: Node<'_>,
     source: &str,
@@ -136,9 +159,26 @@ fn collect_definitions(
 ) {
     let mut cursor = parent.walk();
     let mut attributes = None;
+    let mut docs: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut last_end = parent.start_byte();
     let mut annotated = false;
     for child in parent.named_children(&mut cursor) {
-        if child.kind() == "attribute_item" {
+        let gap = &source[last_end..child.start_byte()];
+        if gap.matches('\n').count() > 1 || !gap.trim().is_empty() {
+            docs.clear();
+        }
+        last_end = child.end_byte();
+        if child.kind().ends_with("comment") {
+            if leading_doc(source, child) {
+                // Some grammars consume the trailing newline of a doc comment.
+                last_end = child.start_byte() + source[child.byte_range()].trim_end().len();
+                docs.push(child.start_byte()..last_end);
+            } else {
+                docs.clear();
+            }
+            continue;
+        }
+        if matches!(child.kind(), "attribute_item" | "decorator") {
             attributes.get_or_insert(child.start_byte());
             let attr = source[child.byte_range()]
                 .split_whitespace()
@@ -146,11 +186,14 @@ fn collect_definitions(
             annotated |= attr == "#[cfg(test)]" || attr == "#[test]" || attr.ends_with("::test]");
             continue;
         }
-        if child.kind().ends_with("comment") {
-            continue;
-        }
-        let start = attributes.take().unwrap_or(child.start_byte());
-        let mut is_test = inherited_test || std::mem::take(&mut annotated);
+        let attached = std::mem::take(&mut docs);
+        let start = attributes
+            .take()
+            .into_iter()
+            .chain(attached.first().map(|r| r.start))
+            .min()
+            .unwrap_or(child.start_byte());
+        let mut is_test = std::mem::take(&mut annotated) || inherited_test;
         if !is_definition_node(language, &child) {
             continue;
         }
@@ -164,7 +207,18 @@ fn collect_definitions(
                 .child_by_field_name("name")
                 .is_some_and(|name| &source[name.byte_range()] == "tests");
         is_test |= language == "java" && source[child.byte_range()].starts_with("@Test");
+        let name = node
+            .child_by_field_name("name")
+            .or_else(|| node.child_by_field_name("type"))
+            .or_else(|| node.named_child(0)?.child_by_field_name("name"));
         out.push(ChunkBoundary {
+            symbols: vec![SymbolSpan {
+                start,
+                declaration: node.start_byte(),
+                end: child.end_byte(),
+                docs: attached,
+                name: name.map(|n| source[n.byte_range()].to_owned()),
+            }],
             start,
             scope: scope.map(str::to_owned),
             is_test,
@@ -186,8 +240,26 @@ fn collect_definitions(
                     || children.iter().any(|b| b.is_test != is_test)
                 {
                     out.extend(children);
+                } else {
+                    let owner = out.last_mut().unwrap();
+                    owner
+                        .symbols
+                        .extend(children.into_iter().flat_map(|c| c.symbols));
                 }
             }
+        }
+        // Restore the enclosing context before trailing statements. Whitespace
+        // alone can stay with the preceding member, without an empty chunk.
+        if out
+            .last()
+            .is_some_and(|last| last.scope.as_deref() != scope || last.is_test != inherited_test)
+        {
+            out.push(ChunkBoundary {
+                start: child.end_byte(),
+                scope: scope.map(str::to_owned),
+                is_test: inherited_test,
+                ..Default::default()
+            });
         }
     }
 }
@@ -222,7 +294,17 @@ fn chunk_with_tree_sitter(
         boundary.end = end;
         end = boundary.start;
     }
-    Some(merge_adjacent_chunks(boundaries))
+    let mut kept: Vec<ChunkBoundary> = Vec::new();
+    for b in boundaries {
+        if b.symbols.is_empty() && source[b.start..b.end].trim().is_empty() {
+            if let Some(prev) = kept.last_mut() {
+                prev.end = b.end;
+                continue;
+            }
+        }
+        kept.push(b);
+    }
+    Some(merge_adjacent_chunks(kept))
 }
 
 fn merge_adjacent_chunks(chunks: Vec<ChunkBoundary>) -> Vec<ChunkBoundary> {
@@ -236,6 +318,7 @@ fn merge_adjacent_chunks(chunks: Vec<ChunkBoundary>) -> Vec<ChunkBoundary> {
                 && chunk.end - prev.start <= DESIRED_CHUNK_LENGTH_CHARS
             {
                 prev.end = chunk.end;
+                prev.symbols.extend(chunk.symbols);
                 continue;
             }
         }
@@ -283,6 +366,7 @@ pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Ve
                 language: language.map(str::to_owned),
                 start_line,
                 end_line: line - usize::from(text.ends_with('\n')),
+                symbols: boundary.symbols,
                 scope: boundary.scope,
                 is_test: boundary.is_test,
             }
@@ -578,5 +662,85 @@ func standalone() -> Int {
             .iter()
             .any(|c| c.content.contains("fn check") && c.is_test));
         assert!(!chunks.first().unwrap().is_test && !chunks.last().unwrap().is_test);
+    }
+
+    #[test]
+    fn leading_docs_survive_splits_and_merges() {
+        for (lang, path, first, docs, second) in [
+            (
+                "rust",
+                "lib.rs",
+                "fn a() {} // inline",
+                "/// β",
+                "#[inline]\nfn b() {}",
+            ),
+            (
+                "javascript",
+                "lib.js",
+                "function a() {} // inline",
+                "/** β */",
+                "export function b() {}",
+            ),
+            (
+                "python",
+                "lib.py",
+                "def a(): pass # inline",
+                "# β",
+                "@wrap\ndef b(): pass",
+            ),
+        ] {
+            for padding in [0, 1600] {
+                let source = format!("{first}{}\n{docs}\n{second}\n", "x".repeat(padding));
+                let chunks = chunk_source(&source, path, Some(lang));
+                assert_eq!(chunks.len(), if padding == 0 { 1 } else { 2 }, "{lang}");
+                let symbols: Vec<_> = chunks.iter().flat_map(|c| &c.symbols).collect();
+                assert_eq!(symbols.len(), 2);
+                let b = symbols[1];
+                assert_eq!(b.name.as_deref(), Some("b"));
+                assert_eq!(&source[b.start..b.end], format!("{docs}\n{second}"));
+                assert_eq!(b.docs.len(), 1);
+                assert_eq!(&source[b.docs[0].clone()], docs);
+                assert_eq!(
+                    chunks
+                        .iter()
+                        .map(|c| c.content.as_str())
+                        .collect::<String>(),
+                    source
+                );
+                if padding > 0 {
+                    assert!(chunks[1].content.starts_with(docs));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn detached_and_module_comments_do_not_become_symbol_docs() {
+        let source = "//! module\n// Copyright 2026\nfn a() {}\n/// detached\n\nfn b() {}\n";
+        let chunks = chunk_source(source, "lib.rs", Some("rust"));
+        assert_eq!(chunks[0].content, source);
+        assert_eq!(chunks[0].symbols.len(), 2);
+        assert!(chunks[0].symbols.iter().all(|s| s.docs.is_empty()));
+    }
+
+    #[test]
+    fn nested_test_container_restores_outer_context() {
+        let source = format!("mod outer {{\n#[cfg(test)]\nmod inner {{ fn a() {{ /* {} */ }} }}\nuse super::Widget;\n}}\nuse outer::*;\n", "β".repeat(900));
+        let chunks = chunk_source(&source, "lib.rs", Some("rust"));
+        for (text, scope, test) in [
+            ("fn a", Some("mod inner"), true),
+            ("use super", Some("mod outer"), false),
+            ("use outer", None, false),
+        ] {
+            let c = chunks.iter().find(|c| c.content.contains(text)).unwrap();
+            assert_eq!((c.scope.as_deref(), c.is_test), (scope, test));
+        }
+        assert_eq!(
+            chunks
+                .iter()
+                .map(|c| c.content.as_str())
+                .collect::<String>(),
+            source
+        );
     }
 }

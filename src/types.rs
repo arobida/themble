@@ -2,7 +2,20 @@ use std::collections::HashMap;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct SymbolSpan {
+    /// Absolute UTF-8 byte offsets, end exclusive. Includes attached docs and attributes.
+    pub start: usize,
+    pub declaration: usize,
+    pub end: usize,
+    pub name: Option<String>,
+    pub docs: Vec<std::ops::Range<usize>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Chunk {
+    /// Parser metadata; not part of the CLI JSON or the text sent to the models.
+    #[serde(skip)]
+    pub symbols: Vec<SymbolSpan>,
     pub content: String,
     pub file_path: String,
     pub start_line: usize,
@@ -28,6 +41,7 @@ impl Chunk {
             start_line,
             end_line,
             language,
+            symbols: Vec::new(),
             scope: None,
             is_test: false,
         }

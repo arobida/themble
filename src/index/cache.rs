@@ -7,7 +7,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::graph::FileNode;
-use crate::types::Chunk;
+use crate::types::{Chunk, SymbolSpan};
 
 // Bump for incompatible schema, parser or boundary changes. Vector preprocessing
 // has independent keys so ranking changes never invalidate model output.
@@ -15,6 +15,7 @@ const VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
 struct Span {
+    symbols: Vec<SymbolSpan>,
     start: usize,
     end: usize,
     start_line: usize,
@@ -37,6 +38,7 @@ impl Parsed {
             .map(|c| {
                 let end = start + c.content.len();
                 let span = Span {
+                    symbols: c.symbols.clone(),
                     start,
                     end,
                     start_line: c.start_line,
@@ -74,6 +76,7 @@ impl Parsed {
         lang: Option<&'a str>,
     ) -> impl Iterator<Item = Chunk> + 'a {
         self.spans.iter().map(move |s| Chunk {
+            symbols: s.symbols.clone(),
             content: source[s.start..s.end].to_owned(),
             file_path: path.to_owned(),
             language: lang.map(str::to_owned),
