@@ -150,6 +150,7 @@ pub(super) fn refresh<T>(
     local: bool,
     finish: impl FnOnce(&[Chunk], &mut Snapshot) -> Result<Stage<T>>,
 ) -> Result<(Vec<Chunk>, DependencyGraph, T)> {
+    let started = std::env::var_os("THEMBLE_CACHE_STATS").map(|_| std::time::Instant::now());
     let extensions = filter_extensions(extensions, include_text_files);
     let cache = if local {
         match Cache::open(root, &extensions, ignore, include_text_files) {
@@ -222,10 +223,10 @@ pub(super) fn refresh<T>(
             cache.commit(&mut snapshot)?;
         }
     }
-    if std::env::var_os("THEMBLE_CACHE_STATS").is_some() {
+    if let Some(started) = started {
         eprintln!(
-            "files_parsed={parsed} dense_docs_encoded={} sparse_docs_encoded={}",
-            stage.dense, stage.sparse
+            "files_parsed={parsed} dense_docs_encoded={} sparse_docs_encoded={} chunks={} build_ms={:.3}",
+            stage.dense, stage.sparse, chunks.len(), started.elapsed().as_secs_f64()*1000.0
         );
     }
     Ok((chunks, graph, stage.result))

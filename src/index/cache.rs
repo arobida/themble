@@ -11,7 +11,7 @@ use crate::types::{Chunk, SymbolSpan};
 
 // Bump for incompatible schema, parser or boundary changes. Vector preprocessing
 // has independent keys so ranking changes never invalidate model output.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct Span {
@@ -55,14 +55,35 @@ impl Parsed {
 
     pub fn valid(&self, source: &str) -> bool {
         let mut offset = 0;
+        let mut line = 1;
         for span in &self.spans {
-            if span.start != offset
-                || span.end <= offset
-                || source.get(offset..span.end).is_none()
-                || span.start_line == 0
-                || span.end_line < span.start_line
-            {
+            let Some(text) = source.get(offset..span.end) else {
                 return false;
+            };
+            if span.start != offset || text.is_empty() || span.start_line != line {
+                return false;
+            }
+            line += text.matches('\n').count();
+            if span.end_line != line - usize::from(text.ends_with('\n')) {
+                return false;
+            }
+            // A container declaration can end in a later chunk than its header.
+            for sym in &span.symbols {
+                if !(offset <= sym.start
+                    && sym.start < span.end
+                    && sym.start <= sym.declaration
+                    && sym.declaration < sym.end
+                    && source.get(sym.start..sym.end).is_some()
+                    && source.is_char_boundary(sym.declaration)
+                    && sym.docs.iter().all(|r| {
+                        sym.start <= r.start
+                            && r.start < r.end
+                            && r.end <= sym.declaration
+                            && source.get(r.clone()).is_some()
+                    }))
+                {
+                    return false;
+                }
             }
             offset = span.end;
         }
@@ -242,6 +263,45 @@ pub(super) fn documents<T: Clone>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_snapshot_rebuild_and_utf8_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache {
+            _lock: File::create(dir.path().join("lock")).unwrap(),
+            path: dir.path().join("manifest"),
+        };
+        let mut snapshot = Snapshot {
+            version: VERSION - 1,
+            ..Snapshot::default()
+        };
+        let body = serde_json::to_vec(&snapshot).unwrap();
+        fs::write(
+            &cache.path,
+            [blake3::hash(&body).as_bytes().as_slice(), &body].concat(),
+        )
+        .unwrap();
+        assert!(cache.read().is_none());
+        let source = "/// β\r\nfn a() {} fn b() {}";
+        let cold = crate::chunking::chunk_source(source, "lib.rs", Some("rust"));
+        snapshot
+            .parsed
+            .insert("rust:key".into(), Parsed::new(&cold, None));
+        cache.commit(&mut snapshot).unwrap();
+        let mut parsed = cache.read().unwrap().parsed.remove("rust:key").unwrap();
+        assert!(parsed.valid(source));
+        assert_eq!(
+            parsed
+                .chunks(source, "lib.rs", Some("rust"))
+                .collect::<Vec<_>>(),
+            cold
+        );
+        parsed.spans[0].end_line += 1;
+        assert!(!parsed.valid(source));
+        parsed.spans[0].end_line -= 1;
+        parsed.spans[0].end = source.find('β').unwrap() + 1;
+        assert!(!parsed.valid(source));
+    }
 
     #[test]
     fn interrupted_publish_preserves_previous_manifest() {

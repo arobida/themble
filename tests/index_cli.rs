@@ -273,3 +273,32 @@ fn tsx_shares_typescript_filter_and_related_search() {
         assert_eq!(paths(&["find-related", from, "1", ".", "--json"]), [to]);
     }
 }
+
+#[test]
+#[ignore = "requires the dense and sparse model artifacts"]
+fn scope_only_edit_preserves_member_vectors() {
+    let repo = Fixture::new("scope");
+    let write = |parent: &str| {
+        repo.write(
+            "lib.rs",
+            &format!(
+                "impl {parent} {{\nfn needle() {{ /* {} */ }}\n}}\n",
+                "β".repeat(900)
+            ),
+        )
+    };
+    let search = || run(&mut repo.command(&["search", "needle", ".", "--json"]));
+    write("First");
+    let (first, _) = search();
+    assert!(first.contains("impl First"));
+    write("Other");
+    let (edited, stats) = search();
+    counts(&stats, 1, 1, 1);
+    assert!(edited.contains("\"scope\":\"impl Other\""));
+    assert!(!edited.contains("First"));
+    let (warm, stats) = search();
+    counts(&stats, 0, 0, 0);
+    assert_eq!(edited, warm);
+    fs::remove_dir_all(repo.0.path().join("cache")).unwrap();
+    assert_eq!(search().0, edited);
+}
