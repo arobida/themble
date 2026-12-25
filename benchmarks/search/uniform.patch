@@ -1,0 +1,36 @@
+diff --git a/src/ranking/boosting.rs b/src/ranking/boosting.rs
+index 5a299ff..b06207c 100644
+--- a/src/ranking/boosting.rs
++++ b/src/ranking/boosting.rs
+@@ -116,27 +116,23 @@ pub fn boost_multi_chunk_files(scores: &mut HashMap<usize, f64>, chunks: &[Chunk
+         return;
+     }
+
+-    let mut file_sum: HashMap<&str, f64> = HashMap::new();
+     let mut best_chunk: HashMap<&str, usize> = HashMap::new();
+
+     let mut ordered: Vec<_> = scores.iter().map(|(&idx, &score)| (idx, score)).collect();
+     ordered.sort_by_key(|&(idx, _)| idx);
+     for (idx, score) in ordered {
+         let fp = chunks[idx].file_path.as_str();
+-        *file_sum.entry(fp).or_default() += score;
+         let is_best = best_chunk.get(fp).is_none_or(|&prev| score > scores[&prev]);
+         if is_best {
+             best_chunk.insert(fp, idx);
+         }
+     }
+
+-    let max_file_sum = file_sum.values().cloned().fold(f64::NEG_INFINITY, f64::max);
++    // Favor the best member over its siblings without rewarding files simply
++    // for contributing more candidates to the pool.
+     let boost_unit = max_score * FILE_COHERENCE_BOOST_FRAC;
+-
+-    for (fp, &idx) in &best_chunk {
+-        if let Some(&fsum) = file_sum.get(fp) {
+-            *scores.entry(idx).or_default() += boost_unit * fsum / max_file_sum;
+-        }
++    for &idx in best_chunk.values() {
++        *scores.entry(idx).or_default() += boost_unit;
+     }
+ }
+

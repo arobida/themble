@@ -1,0 +1,13 @@
+diff --git a/src/ranking/boosting.rs b/src/ranking/boosting.rs
+index 5a299ff..ae5528c 100644
+--- a/src/ranking/boosting.rs
++++ b/src/ranking/boosting.rs
+@@ -82,7 +82,7 @@ static SQL_KEYWORD_BODY: Lazy<String> = Lazy::new(|| {
+
+ const DEFINITION_BOOST_MULTIPLIER: f64 = 3.0;
+ const STEM_BOOST_MULTIPLIER: f64 = 1.0;
+-const FILE_COHERENCE_BOOST_FRAC: f64 = 0.2;
++const FILE_COHERENCE_BOOST_FRAC: f64 = 0.05;
+
+ pub fn is_symbol_query(query: &str) -> bool {
+     SYMBOL_QUERY_RE.is_match(query.trim())

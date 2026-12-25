@@ -1,0 +1,21 @@
+diff --git a/src/search.rs b/src/search.rs
+index 652b239..5d66053 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
+ use crate::encoder::{SemanticIndex, StaticEncoder};
+ use crate::graph::DependencyGraph;
+ use crate::ranking::{
+-    apply_query_boost, boost_multi_chunk_files, penalties::rerank_traced, resolve_alpha,
++    apply_query_boost, penalties::rerank_traced, resolve_alpha,
+ };
+ use crate::sparse::SparseIndex;
+ use crate::tokens::{query_keywords, tokenize};
+@@ -362,7 +362,6 @@ fn rank_channels(
+     }
+
+     Trace::snapshot(trace, "fusion", &combined);
+-    boost_multi_chunk_files(&mut combined, chunks);
+     Trace::snapshot(trace, "file", &combined);
+     apply_query_boost(&mut combined, query, chunks, selector_mask);
+     Trace::snapshot(trace, "query", &combined);

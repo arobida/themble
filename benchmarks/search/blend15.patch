@@ -1,0 +1,194 @@
+diff --git a/src/encoder.rs b/src/encoder.rs
+index 3a6c988..fba565f 100644
+--- a/src/encoder.rs
++++ b/src/encoder.rs
+@@ -48,6 +48,20 @@ impl StaticEncoder {
+         Ok(Array1::from_vec(v))
+     }
+
++    pub(crate) fn report_truncation(&self, texts: &[String]) {
++        if std::env::var_os("THEMBLE_MEASURE_TOKENS").is_none() {
++            return;
++        }
++        let tokenizer = self.model.tokenizer();
++        let truncated = texts
++            .iter()
++            .filter(|t| {
++                tokenizer.tokenize(t, None) != tokenizer.tokenize(t, self.model.max_length())
++            })
++            .count();
++        eprintln!("dense_truncated={truncated} encoded={}", texts.len());
++    }
++
+     pub fn encode_batch(&self, texts: &[String]) -> Result<Array2<f32>> {
+         if texts.is_empty() {
+             return Ok(Array2::zeros((0, self.dim)));
+diff --git a/src/index/create.rs b/src/index/create.rs
+index 95f22a0..d1d6f77 100644
+--- a/src/index/create.rs
++++ b/src/index/create.rs
+@@ -14,6 +14,111 @@ use ndarray::Array2;
+
+ const MAX_FILE_BYTES: u64 = 1_000_000;
+
++// Dev-only comparison. Keep the recipe in both model identity and the build.
++const RECIPE: &str = "method-blend-v1";
++const WEIGHT: f32 = 0.15;
++
++fn metadata(c: &Chunk) -> String {
++    let (Some(_scope), [symbol]) = (c.scope.as_deref(), c.symbols.as_slice()) else {
++        return String::new();
++    };
++    // Scoped members are not merged. Their first attached byte is chunk offset 0.
++    let declaration = &c.content[symbol.declaration - symbol.start..];
++    let signature: String = declaration
++        .split(['{', '\n'])
++        .next()
++        .unwrap_or("")
++        .chars()
++        .take(160)
++        .collect();
++    let doc = symbol
++        .docs
++        .iter()
++        .map(|r| &c.content[r.start - symbol.start..r.end - symbol.start])
++        .flat_map(str::lines)
++        .map(|l| l.trim_matches(['/', '*', ' ', '#', '\t']))
++        .collect::<Vec<_>>()
++        .join(" ");
++    let sentence: String = doc
++        .split_terminator(['.', '!', '?'])
++        .next()
++        .unwrap_or("")
++        .chars()
++        .take(160)
++        .collect();
++    format!("{signature} {sentence}").trim().to_owned()
++}
++
++fn dense_input(c: &Chunk) -> String {
++    // Length prefix makes the pair unambiguous even when the source contains NULs.
++    let meta = metadata(c);
++    format!("{}:{meta}{}", meta.len(), c.content)
++}
++
++fn normalize(v: &mut [f32]) {
++    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
++    if norm > 1e-12 {
++        for x in v {
++            *x /= norm;
++        }
++    }
++}
++
++fn encode_pairs(encoder: &StaticEncoder, pairs: &[String]) -> Result<Vec<Vec<f32>>> {
++    let mut inputs = Vec::new();
++    let mut indices = Vec::new();
++    for pair in pairs {
++        let (len, both) = pair.split_once(':').unwrap();
++        let (meta, body) = both.split_at(len.parse().unwrap());
++        let idx = inputs.len();
++        inputs.push(body.to_owned());
++        if !meta.is_empty() {
++            inputs.push(meta.to_owned());
++        }
++        indices.push((idx, !meta.is_empty()));
++    }
++    encoder.report_truncation(&inputs);
++    let encoded = encoder.encode_batch(&inputs)?;
++    Ok(indices
++        .into_iter()
++        .map(|(i, has_meta)| {
++            let mut v = encoded.row(i).to_vec();
++            if has_meta {
++                let mut m = encoded.row(i + 1).to_vec();
++                normalize(&mut v);
++                normalize(&mut m);
++                for (x, y) in v.iter_mut().zip(m) {
++                    *x = (1. - WEIGHT) * *x + WEIGHT * y;
++                }
++                normalize(&mut v);
++            }
++            v
++        })
++        .collect())
++}
++
++pub(super) fn related_input(encoder: &StaticEncoder, c: &Chunk) -> Result<ndarray::Array1<f32>> {
++    Ok(ndarray::Array1::from_vec(
++        encode_pairs(encoder, &[dense_input(c)])?.remove(0),
++    ))
++}
++
++#[cfg(test)]
++mod recipe_tests {
++    use super::*;
++    #[test]
++    fn normalized_and_empty_inputs() {
++        let mut v = [3., 4.];
++        normalize(&mut v);
++        assert_eq!(v, [0.6, 0.8]);
++        let mut zero = [0., 0.];
++        normalize(&mut zero);
++        assert_eq!(zero, [0., 0.]);
++        let c = Chunk::new("x:y".into(), "private.rs".into(), 1, 1, None);
++        assert_eq!(dense_input(&c), "0:x:y");
++    }
++}
++
+ fn enrich_for_sparse(chunk: &Chunk) -> String {
+     let path = Path::new(&chunk.file_path);
+     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+@@ -76,18 +181,14 @@ pub(super) fn encode(
+         .dense
+         .rows
+         .retain(|_, row| row.len() == dim && row.iter().all(|x| x.is_finite()));
+-    let texts: Vec<_> = chunks.iter().map(|c| c.content.clone()).collect();
++    let texts: Vec<_> = chunks.iter().map(dense_input).collect();
+     let (rows, dense, dense_dirty) = documents(
+         &mut snapshot.dense,
+-        encoder.fingerprint(),
++        encoder
++            .fingerprint()
++            .map(|id| format!("{id}:{RECIPE}:{WEIGHT}")),
+         &texts,
+-        |batch| {
+-            Ok(encoder
+-                .encode_batch(batch)?
+-                .outer_iter()
+-                .map(|row| row.to_vec())
+-                .collect())
+-        },
++        |batch| encode_pairs(encoder, batch),
+     )?;
+     let embeddings =
+         Array2::from_shape_vec((chunks.len(), dim), rows.into_iter().flatten().collect())?;
+@@ -209,9 +310,7 @@ pub(super) fn refresh<T>(
+     if files != snapshot.files {
+         // A structural-only refresh must also evict deleted inputs, without
+         // discarding vectors for unchanged members or loading either model.
+-        snapshot
+-            .dense
+-            .prune(chunks.iter().map(|c| c.content.clone()));
++        snapshot.dense.prune(chunks.iter().map(dense_input));
+         snapshot.sparse.prune(chunks.iter().map(enrich_for_sparse));
+     }
+     let stage = finish(&chunks, &mut snapshot)?;
+diff --git a/src/index/mod.rs b/src/index/mod.rs
+index 93fa1a7..d3993ce 100644
+--- a/src/index/mod.rs
++++ b/src/index/mod.rs
+@@ -208,7 +208,12 @@ impl ThembleIndex {
+             .and_then(|lang| self.language_mapping.get(lang))
+             .map(|indices| indices.as_slice());
+
+-        let query_embedding = match self.encoder.encode_single(&source.content) {
++        let embedding = if std::env::var_os("THEMBLE_RELATED_METADATA").is_some() {
++            create::related_input(&self.encoder, source)
++        } else {
++            self.encoder.encode_single(&source.content)
++        };
++        let query_embedding = match embedding {
+             Ok(e) => e,
+             Err(_) => return Vec::new(),
+         };

@@ -1,0 +1,152 @@
+diff --git a/src/encoder.rs b/src/encoder.rs
+index 3a6c988..fba565f 100644
+--- a/src/encoder.rs
++++ b/src/encoder.rs
+@@ -48,6 +48,20 @@ impl StaticEncoder {
+         Ok(Array1::from_vec(v))
+     }
+
++    pub(crate) fn report_truncation(&self, texts: &[String]) {
++        if std::env::var_os("THEMBLE_MEASURE_TOKENS").is_none() {
++            return;
++        }
++        let tokenizer = self.model.tokenizer();
++        let truncated = texts
++            .iter()
++            .filter(|t| {
++                tokenizer.tokenize(t, None) != tokenizer.tokenize(t, self.model.max_length())
++            })
++            .count();
++        eprintln!("dense_truncated={truncated} encoded={}", texts.len());
++    }
++
+     pub fn encode_batch(&self, texts: &[String]) -> Result<Array2<f32>> {
+         if texts.is_empty() {
+             return Ok(Array2::zeros((0, self.dim)));
+diff --git a/src/index/create.rs b/src/index/create.rs
+index 95f22a0..97408d7 100644
+--- a/src/index/create.rs
++++ b/src/index/create.rs
+@@ -14,6 +14,77 @@ use ndarray::Array2;
+
+ const MAX_FILE_BYTES: u64 = 1_000_000;
+
++// Dev-only comparison. Keep the recipe in both model identity and the build.
++const RECIPE: &str = "method-v1";
++
++pub(super) fn dense_input(c: &Chunk) -> String {
++    let (Some(scope), [symbol]) = (c.scope.as_deref(), c.symbols.as_slice()) else {
++        return c.content.clone();
++    };
++    // Scoped members are not merged. Their first attached byte is chunk offset 0.
++    let metadata = if RECIPE == "scope-v1" {
++        scope.chars().take(240).collect::<String>()
++    } else {
++        let declaration = &c.content[symbol.declaration - symbol.start..];
++        let signature: String = declaration
++            .split(['{', '\n'])
++            .next()
++            .unwrap_or("")
++            .chars()
++            .take(160)
++            .collect();
++        let doc = symbol
++            .docs
++            .iter()
++            .map(|r| &c.content[r.start - symbol.start..r.end - symbol.start])
++            .flat_map(str::lines)
++            .map(|l| l.trim_matches(['/', '*', ' ', '#', '\t']))
++            .collect::<Vec<_>>()
++            .join(" ");
++        let sentence: String = doc
++            .split_terminator(['.', '!', '?'])
++            .next()
++            .unwrap_or("")
++            .chars()
++            .take(160)
++            .collect();
++        format!("{signature} {sentence}")
++    };
++    if metadata.trim().is_empty() {
++        c.content.clone()
++    } else {
++        format!("{metadata}\n{}", c.content)
++    }
++}
++
++#[cfg(test)]
++mod recipe_tests {
++    use super::*;
++    #[test]
++    fn scoped_method_input_is_path_free_and_leaves_body_intact() {
++        let source = format!(
++            "impl Parent {{\n/// First sentence. Not repeated.\nfn build() {{ /* {} */ }}\n}}",
++            "β".repeat(900)
++        );
++        let chunks = chunk_source(&source, "private.rs", Some("rust"));
++        let c = chunks
++            .iter()
++            .find(|c| c.content.contains("fn build"))
++            .unwrap();
++        let input = dense_input(c);
++        let metadata = input.strip_suffix(&c.content).unwrap();
++        assert!(!metadata.contains("private.rs"));
++        if RECIPE == "scope-v1" {
++            assert!(metadata.contains("impl Parent"));
++        } else {
++            assert!(metadata.contains("fn build"));
++            assert!(metadata.contains("First sentence"));
++            assert!(!metadata.contains("Not repeated"));
++        }
++        assert_eq!(dense_input(&chunks[0]), chunks[0].content);
++    }
++}
++
+ fn enrich_for_sparse(chunk: &Chunk) -> String {
+     let path = Path::new(&chunk.file_path);
+     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+@@ -76,12 +147,13 @@ pub(super) fn encode(
+         .dense
+         .rows
+         .retain(|_, row| row.len() == dim && row.iter().all(|x| x.is_finite()));
+-    let texts: Vec<_> = chunks.iter().map(|c| c.content.clone()).collect();
++    let texts: Vec<_> = chunks.iter().map(dense_input).collect();
+     let (rows, dense, dense_dirty) = documents(
+         &mut snapshot.dense,
+-        encoder.fingerprint(),
++        encoder.fingerprint().map(|id| format!("{id}:{RECIPE}")),
+         &texts,
+         |batch| {
++            encoder.report_truncation(batch);
+             Ok(encoder
+                 .encode_batch(batch)?
+                 .outer_iter()
+@@ -209,9 +281,7 @@ pub(super) fn refresh<T>(
+     if files != snapshot.files {
+         // A structural-only refresh must also evict deleted inputs, without
+         // discarding vectors for unchanged members or loading either model.
+-        snapshot
+-            .dense
+-            .prune(chunks.iter().map(|c| c.content.clone()));
++        snapshot.dense.prune(chunks.iter().map(dense_input));
+         snapshot.sparse.prune(chunks.iter().map(enrich_for_sparse));
+     }
+     let stage = finish(&chunks, &mut snapshot)?;
+diff --git a/src/index/mod.rs b/src/index/mod.rs
+index 93fa1a7..2ca0b65 100644
+--- a/src/index/mod.rs
++++ b/src/index/mod.rs
+@@ -208,7 +208,12 @@ impl ThembleIndex {
+             .and_then(|lang| self.language_mapping.get(lang))
+             .map(|indices| indices.as_slice());
+
+-        let query_embedding = match self.encoder.encode_single(&source.content) {
++        let text = if std::env::var_os("THEMBLE_RELATED_METADATA").is_some() {
++            create::dense_input(source)
++        } else {
++            source.content.clone()
++        };
++        let query_embedding = match self.encoder.encode_single(&text) {
+             Ok(e) => e,
+             Err(_) => return Vec::new(),
+         };
