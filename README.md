@@ -1,26 +1,29 @@
 <!-- Keywords: code search, semantic code search, AI agent, LLM, learned sparse retrieval, embeddings, tree-sitter, AST, dependency graph, impact analysis, Rust, CLI, Claude Code, Codex, Cursor, grep replacement, token reduction, potion-code, model2vec, hybrid search, RRF, build output digest, CI log compression, korean code search, 한글 코드 검색 -->
 
-<h2 align="center"> themble<br/> Fast and Accurate Code Search for Agents — in Rust<br/> <sub>Replaces grep / cat / read / ls and compresses build & CI output. Up to <b>-99%</b> tokens.</sub> </h2>
+<h2 align="center"> themble<br/> Fast and Accurate Code Search for Agents — in Blood<br/> <sub>Replaces grep / cat / read / ls and compresses build & CI output. Up to <b>-99%</b> tokens.</sub> </h2>
 
 <div align="center">
 
-<p> <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a> <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/rust-1.75%2B-orange.svg" alt="Rust"></a> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-blue.svg" alt="Platform"> <a href="#benchmarks"><img src="https://img.shields.io/badge/agent%20tokens-up%20to%20--99%25-brightgreen.svg" alt="Token savings"></a> <a href="./README.ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-README.ko.md-blue.svg" alt="한국어"></a> </p>
+<p> <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a> <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-0.0.22-crimson.svg" alt="Blood"></a> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-blue.svg" alt="Platform"> <a href="#benchmarks"><img src="https://img.shields.io/badge/agent%20tokens-up%20to%20--99%25-brightgreen.svg" alt="Token savings"></a> <a href="./README.ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-README.ko.md-blue.svg" alt="한국어"></a> </p>
 
 <p> <a href="#quickstart">Quickstart</a> • <a href="#search">Search</a> • <a href="#tree">Tree</a> • <a href="#digest">Digest</a> • <a href="#dependency-graph">Deps / Impact</a> • <a href="#how-it-works">How it works</a> • <a href="#benchmarks">Benchmarks</a> </p>
 
 </div>
 
-`themble` is a Rust port and superset of [MinishLab/semble](https://github.com/MinishLab/semble) built for AI coding agents. It returns the exact code chunks an agent needs, prints a token-cheap codebase tree instead of `ls -R`, and compresses 3 MB CI logs into 35 KB. One single binary, no daemon, no API keys, no GPU. Hybrid learned-sparse + [Model2Vec](https://github.com/MinishLab/model2vec) static embeddings with code-aware reranking, plus a dependency graph, AST chunking, and a `digest` pipeline for build / test / CI output.
+`themble` is a [Blood](https://github.com/anomalyco/blood) port and superset of [MinishLab/semble](https://github.com/MinishLab/semble) built for AI coding agents. It returns the exact code chunks an agent needs, prints a token-cheap codebase tree instead of `ls -R`, and compresses 3 MB CI logs into 35 KB. One single binary, no daemon, no API keys, no GPU. Hybrid learned-sparse + [Model2Vec](https://github.com/MinishLab/model2vec) static embeddings (`m2v-bd`) with code-aware reranking, plus a dependency graph, AST chunking, and a `digest` pipeline for build / test / CI output.
 
 ## Quickstart
 
+Build with Blood 0.0.22, a C compiler, `ar`, and `curl`:
+
 ```bash
-# Install Rust if needed, then:
 git clone https://github.com/arobida/themble.git && cd themble
-cargo install --path .
+blood pkg fetch
+./tools/build-native.sh
+blood build --release -o themble
 ```
 
-The binary lands at `~/.cargo/bin/themble`. On first run, the default embedding model `minishlab/blink-code-16M-int8` (\~60 MB) is downloaded from HuggingFace.
+Put `./themble` on your `PATH`. On first run, the default embedding model `minishlab/blink-code-16M-int8` and sparse model `minishlab/shimmer` are downloaded from HuggingFace via `curl`.
 
 ```bash
 # Map the codebase (replaces ls -R)

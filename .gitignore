@@ -1,3 +1,6 @@
-target/
+/.blood/
+/vendor/
+/themble
+/target/
 .dibs/
 __pycache__/

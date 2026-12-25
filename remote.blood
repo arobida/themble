@@ -1,0 +1,84 @@
+namespace themble
+
+pub struct RemoteArgs {
+    pub args: Vec<str>,
+    pub temp: Option<str>,
+}
+
+fn is_git_url(path: str) -> bool {
+    for scheme in ["https://", "http://", "ssh://", "git://", "git+ssh://", "file://"] {
+        if path.starts_with(scheme) { return true }
+    }
+    let host = false
+    let nonempty = false
+    let colon = false
+    for c in std.text.chars(path) {
+        if colon { return c != 47 }
+        if c == 64 && nonempty && !host {
+            host = true
+            nonempty = false
+        } else if c == 58 && host && nonempty {
+            colon = true
+        } else if std.text.is_alphanumeric(c) || c == 95 || c == 46 || c == 45 {
+            nonempty = true
+        } else { return false }
+    }
+    colon
+}
+
+fn remote_root(a: [str]) -> Option<u64> {
+    if a.len() == 0 { return .None }
+    let skip: u64 = match a[0] {
+        "tree" => 0,
+        "search" | "plan" | "deps" | "impact" => 1,
+        "find-related" => 2,
+        _ => return .None,
+    }
+    let options = true
+    let i: u64 = 1
+    while i < a.len() {
+        let arg = a[i]
+        if options && arg.starts_with("-") {
+            if arg == "--" { options = false }
+            else if arg == "--help" || arg == "-h" { return .None }
+            else if arg == "-k" || arg == "--top-k" || arg == "--model" || arg == "--lang" ||
+                    arg == "--path" || arg == "--path-filter" || arg == "--max-depth" { i += 1 }
+        } else if skip == 0 {
+            return if is_git_url(arg) { .Some(i) } else { .None }
+        } else { skip -= 1 }
+        i += 1
+    }
+    .None
+}
+
+pub fn remote_args(a: [str]) -> Option<RemoteArgs> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let args: Vec<str> = []
+    for arg in a { args.push(arg.clone()) }
+    let i = remote_root(a) ?? return .Some(RemoteArgs { args: move args, temp: .None })
+    let dir = std.test.TempDir.with_prefix("themble") catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not create temporary checkout"); return .None },
+    }
+    let ok = try {
+        let out = std.sys.Process.run_status(std.sys.Command {
+            program: "git", args: ["clone", "--depth", "1", "--", a[i].clone(), dir.path()],
+            cwd: ".", stdout: .Null, stderr: .Capture, timeout_ns: 0
+        })?
+        match out.status {
+            .Code { code: 0 } => true,
+            _ => { std.sys.Stdio.eprintln("git clone failed: ${out.stderr}"); false },
+        }
+    } catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not run git clone"); false },
+    }
+    if !ok { dir.close_quiet(); return .None }
+    let path = dir.keep()
+    args[i] = path.clone()
+    .Some(RemoteArgs { args: move args, temp: .Some(move path) })
+}
+
+test "remote roots exclude queries, flags and unrelated commands" {
+    assert remote_root(["search", "https://query", "--model", "file://model"]) == .None
+    assert remote_root(["find-pattern", "x", "file://repo"]) == .None
+    assert remote_root(["tree", "user@host:/absolute"]) == .None
+    assert remote_root(["find-related", "x", "2", "-k", "1", "git@host:repo"]) == .Some(5)
+}

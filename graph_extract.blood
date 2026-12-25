@@ -1,0 +1,254 @@
+namespace themble
+
+@derive(std.Json)
+pub struct GraphSymbol {
+    pub name: str
+    pub kind: str
+    pub line: u64
+}
+
+@derive(std.Json)
+pub struct GraphFile {
+    pub symbols: Vec<GraphSymbol>
+    pub raw_imports: Vec<str>
+    pub depends_on: Vec<str>
+    pub package_name: Option<str>
+}
+
+priv fn g_kind(t: Tree, i: u64) -> str needs { TreeSitter } {
+    let buf = Vec.filled<u8>(128, 0)
+    let n = TreeSitter.kind_name(t.lang, t.nodes[i].kind.to_u32(), mut buf)
+    std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()]) ?? ""
+}
+
+priv fn g_text(t: Tree, i: u64) -> str {
+    let n = t.nodes[i]
+    std.text.from_utf8_slice(t.src.view_of()[n.start.to_u64()..n.end.to_u64()]) ?? ""
+}
+
+priv fn g_child(t: Tree, i: u64, field: str, kind: str) -> str needs { TreeSitter } {
+    let id = TreeSitter.field_id(t.lang, std.bytes.of_str(field))
+    let j = i + 1
+    while j < t.nodes[i].next.to_u64() {
+        if (id != 0 && t.nodes[j].field.to_u32() == id) || (!kind.is_empty() && g_kind(t, j) == kind) {
+            return g_text(t, j)
+        }
+        j = t.nodes[j].next.to_u64()
+    }
+    ""
+}
+
+priv fn g_symbol(t: Tree, i: u64, kind: str, line: u64) -> Option<GraphSymbol> needs { TreeSitter } {
+    if kind == "export_statement" || kind == "decorated_definition" {
+        let j = i + 1
+        while j < t.nodes[i].next.to_u64() {
+            if g_symbol(t, j, g_kind(t, j), line) is .Some(s) { return .Some(s.clone()) }
+            j = t.nodes[j].next.to_u64()
+        }
+        return .None
+    }
+    let k = match kind {
+        "function_item" | "function_declaration" | "function_definition" => "function",
+        "struct_item" | "struct_specifier" | "struct_declaration" => "struct",
+        "class" | "class_declaration" | "class_definition" | "class_specifier" => "class",
+        "enum_item" | "enum_declaration" => "enum",
+        "trait_item" | "trait_declaration" => "trait",
+        "impl_item" => "impl",
+        "module" | "mod_item" => "module",
+        "const_item" | "lexical_declaration" | "variable_declaration" => "const",
+        "static_item" => "static",
+        "type_item" | "type_alias" | "type_alias_declaration" | "typealias_declaration" => "type_alias",
+        "macro_definition" => "macro",
+        "interface_declaration" => "interface",
+        "method" | "method_declaration" => "method",
+        "singleton_method" => "singleton_method",
+        "type_declaration" => "type",
+        "record_declaration" => "record",
+        "namespace_definition" => "namespace",
+        "object_declaration" => "object",
+        "property_declaration" => "property",
+        "protocol_declaration" => "protocol",
+        "extension_declaration" => "extension",
+        _ => return .None,
+    }
+    let name = g_child(t, i, if k == "impl" { "type" } else { "name" }, "")
+    if name.is_empty() {
+        for j in i + 1..t.nodes[i].next.to_u64() {
+            let child = g_kind(t, j)
+            if child == "identifier" || child == "simple_identifier" || child == "type_identifier" {
+                name = g_text(t, j)
+                break
+            }
+        }
+    }
+    if name.is_empty() { return .None }
+    .Some(GraphSymbol { name: move name, kind: k.clone(), line: line })
+}
+
+priv fn g_unquote(s: str) -> str {
+    if s.len() >= 2 && (s.starts_with("\"") || s.starts_with("'") || s.starts_with("<") || s.starts_with("`")) {
+        return s[1..s.len() - 1].clone()
+    }
+    s.clone()
+}
+
+priv fn g_rust_use(text: str, prefix: str, exported: bool, mut imports: Vec<str>) {
+    let s = text.trim()
+    if s.is_empty() { return }
+    let open = s.find("{") ?? s.len()
+    if open < s.len() {
+        let base = "$prefix${s[0..open]}"
+        let start = open + 1
+        let depth: u64 = 0
+        for j in start..s.len() {
+            let b = s.byte(j)
+            if depth == 0 && (b == ',' || b == '}') {
+                g_rust_use(s[start..j], base, exported, mut imports)
+                if b == '}' { return }
+                start = j + 1
+            } else if b == '{' { depth += 1 } else if b == '}' { depth -= 1 }
+        }
+        return
+    }
+    let parts = s.split(" as ")
+    let leaf = parts[0].trim()
+    let path = if leaf == "self" && prefix.ends_with("::") { prefix[0..prefix.len() - 2].clone() } else { "$prefix$leaf" }
+    if exported {
+        let names = path.split("::")
+        let name = parts.get(1) ?? names[names.len() - 1].clone()
+        imports.push("export:$name=$path")
+    }
+    imports.push(move path)
+}
+
+priv fn g_named(module: str, item: str, exported: bool, mut imports: Vec<str>) {
+    let parts = item.trim().split(" as ")
+    let name = parts[0].trim()
+    if name.starts_with("type ") { name = name[5..name.len()].trim() }
+    if name.is_empty() { return }
+    let path = "$module#$name"
+    imports.push(path.clone())
+    if exported {
+        let alias = parts.get(1) ?? name.clone()
+        imports.push("export:$alias=$path")
+    }
+}
+
+priv fn g_import(t: Tree, i: u64, k: str, lang: str, mut f: GraphFile) needs { TreeSitter } {
+    match k {
+        "use_declaration" => g_rust_use(g_child(t, i, "argument", ""), "", g_text(t, i).starts_with("pub"), mut f.raw_imports),
+        "mod_item" => {
+            if g_child(t, i, "body", "").is_empty() {
+                let name = g_child(t, i, "name", "")
+                f.raw_imports.push("mod:$name")
+            }
+        },
+        "import_from_statement" => {
+            let m = g_child(t, i, "module_name", "")
+            f.raw_imports.push(m.clone())
+            let j = i + 1
+            let id = TreeSitter.field_id(t.lang, std.bytes.of_str("module_name"))
+            while j < t.nodes[i].next.to_u64() {
+                let n = t.nodes[j]
+                if n.flags & NAMED != 0 && n.field.to_u32() != id { g_named(m, g_text(t, j), true, mut f.raw_imports) }
+                j = n.next.to_u64()
+            }
+        },
+        "import_statement" | "export_statement" => {
+            if lang == "python" {
+                let m = g_child(t, i, "", "dotted_name")
+                if !m.is_empty() { f.raw_imports.push(move m) }
+                return
+            }
+            let m = g_unquote(g_child(t, i, "source", ""))
+            if m.is_empty() { return }
+            f.raw_imports.push(m.clone())
+            let s = g_text(t, i)
+            let parts = s.split("{")
+            if parts.len() > 1 {
+                let names = parts[1].split("}")
+                for item in names[0].split(",") { g_named(m, item, k == "export_statement", mut f.raw_imports) }
+            } else if k == "export_statement" && s.contains("*") { f.raw_imports.push("export:*=$m") }
+        },
+        "package_header" | "package_declaration" => f.package_name = .Some(g_text(t, i).replace("package ", "").replace(";", "").trim()),
+        "import" | "import_declaration" => {
+            if lang == "go" {
+                for j in i + 1..t.nodes[i].next.to_u64() {
+                    if g_kind(t, j) == "import_spec" { f.raw_imports.push(g_unquote(g_child(t, j, "path", ""))) }
+                }
+            } else {
+                let parts = g_text(t, i).replace("import ", "").replace("static ", "").replace(";", "").trim().split(" as ")
+                f.raw_imports.push(parts[0].clone())
+            }
+        },
+        "preproc_include" => f.raw_imports.push(g_unquote(g_child(t, i, "path", ""))),
+        "namespace_use_declaration" => {
+            for item in g_text(t, i).replace("use ", "").replace(";", "").split(",") {
+                let parts = item.split(" as ")
+                f.raw_imports.push(parts[0].trim())
+            }
+        },
+        "call" | "expression_statement" => {
+            if lang != "ruby" && lang != "php" { return }
+            let method = g_child(t, i, "method", "")
+            let s = g_text(t, i)
+            if method == "require_relative" || method == "load" || (lang == "php" && (s.starts_with("require") || s.starts_with("include"))) {
+                for j in i + 1..t.nodes[i].next.to_u64() {
+                    if g_kind(t, j) == "string" { f.raw_imports.push(g_unquote(g_text(t, j))); break }
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+pub fn graph_extract(path: str, lang: str, source: str) -> Option<GraphFile> needs { TreeSitter } {
+    let .Some(id) = grammar_for(path, lang) else { return .None }
+    let t = parse(id, std.bytes.of_str(source), [])
+    if t.nodes.is_empty() { return .None }
+    let f = GraphFile { symbols: [], raw_imports: [], depends_on: [], package_name: .None }
+    let line: u64 = 1
+    let pos: u64 = 0
+    let i: u64 = 1
+    let allowed: Option<Vec<str>> = .None
+    while i < t.nodes.len() {
+        let k = g_kind(t, i)
+        while pos < t.nodes[i].start.to_u64() {
+            if source.byte(pos) == '\n' { line += 1 }
+            pos += 1
+        }
+        if g_symbol(t, i, k, line) is .Some(s) { f.symbols.push(s.clone()) }
+        g_import(t, i, k, lang, mut f)
+        if lang == "python" && k == "expression_statement" && i + 1 < t.nodes.len() && g_child(t, i + 1, "left", "") == "__all__" {
+            let rhs = g_child(t, i + 1, "right", "")
+            if rhs.starts_with("[") || rhs.starts_with("(") {
+                let names: Vec<str> = []
+                for j in i + 1..t.nodes[i].next.to_u64() {
+                    if g_kind(t, j) == "string" { names.push(g_unquote(g_text(t, j))) }
+                }
+                allowed = .Some(move names)
+            }
+        }
+        i = t.nodes[i].next.to_u64()
+    }
+    if allowed is .Some(names) {
+        let keep: Vec<str> = []
+        for entry in f.raw_imports {
+            if entry.starts_with("export:") {
+                let parts = entry[7..entry.len()].clone().split("=")
+                if !names.contains(parts[0]) { continue }
+            }
+            keep.push(entry.clone())
+        }
+        f.raw_imports = move keep
+    }
+    .Some(move f)
+}
+
+test "graph extracts grouped Rust uses and symbols" {
+    provide { TreeSitter } {
+        let .Some(f) = graph_extract("lib.rs", "rust", "pub use crate::{a::run, b::{C as D}};\npub fn work() {}") else { assert false; return }
+        assert f.raw_imports.contains("export:D=crate::b::C")
+        assert f.symbols[0].line == 2
+    }
+}

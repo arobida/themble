@@ -1,0 +1,295 @@
+namespace themble
+
+priv fn digest_format(s: str) -> str {
+    match std.text.ascii_lower_str(s) {
+        "cargo" | "rust" => "cargo",
+        "pnpm" | "npm" | "yarn" | "node" | "bun" => "pnpm",
+        "tsc" | "typescript" => "tsc",
+        "pytest" | "python" => "pytest",
+        "ci" | "gha" | "github-actions" | "actions" => "ci",
+        "go" | "gotest" | "go-test" => "go",
+        "gradle" | "ruff" | "mypy" => std.text.ascii_lower_str(s),
+        "compiler" | "clang" | "gcc" | "cmake" | "make" | "swift" | "swiftc" => "compiler",
+        _ => "",
+    }
+}
+
+priv fn digest_rx(p: str) -> regex.Matcher fails { regex.Refused } {
+    regex.Matcher.compile(p, regex.CompileOptions {})?
+}
+
+priv const CI_PREFIX: str = r"^[^\t\n]+\t[^\t\n]+\t﻿?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z\s?"
+priv const BUILD_DIAG: str = r"(?m)^/?[^:\n]+\.(?:c|cpp|cc|cxx|h|hpp|m|mm|swift|rs|go|java|kt):\d+:\d+:\s+(?:error|warning|note|fatal error):"
+
+priv fn digest_detect(s: str) -> str fails { regex.Refused } {
+    if s.contains("##[group]") || s.contains("##[error]") || s.contains("##[section]") || regex.is_match(digest_rx(CI_PREFIX)?, s) { return "ci" }
+    if regex.is_match(digest_rx(r"(?m)^\s*Compiling \S+ v[\d.]+")?, s) || (s.contains("test result:") && regex.is_match(digest_rx(r"(?m)^running \d+ tests?$")?, s)) { return "cargo" }
+    if regex.is_match(digest_rx(r"(?m)^=== RUN\s+Test")?, s) && regex.is_match(digest_rx(r"(?m)^---\s+(PASS|FAIL):")?, s) { return "go" }
+    if regex.is_match(digest_rx(r"(?m)^(> Task :|BUILD (SUCCESSFUL|FAILED))")?, s) { return "gradle" }
+    if regex.is_match(digest_rx(r"(?m)^.+\.[jt]sx?(\(\d+,\d+\):|:\d+:\d+ -) error TS\d+")?, s) { return "tsc" }
+    if (s.contains("test session starts") || s.contains("=== FAILURES ===") || s.contains(".py::test") || s.contains("pytest")) && (s.contains("FAILED") || s.contains("PASSED") || s.contains("passed in")) { return "pytest" }
+    if regex.is_match(digest_rx(r"(?m)^[^:\s]+\.py:\d+:\d+:\s+[A-Z]+\d+\b")?, s) { return "ruff" }
+    if regex.is_match(digest_rx(r"(?m)^\S+\.py(?::\d+)?:\s+(error|note):")?, s) { return "mypy" }
+    if regex.is_match(digest_rx(BUILD_DIAG)?, s) || regex.is_match(digest_rx(r"(?m)^\[(\s*\d+%\]\s+(Building|Linking|Generating)|\d+/\d+\]\s+\S+)")?, s) { return "compiler" }
+    if s.contains("pnpm v") || s.contains("npm warn") || s.contains("bun install") || regex.is_match(digest_rx(r"(?m)^Progress: resolved \d+")?, s) { return "pnpm" }
+    "unknown"
+}
+
+priv fn digest_clean(s: str) -> str fails { regex.Refused } {
+    let out = ""
+    let pos: u64 = 0
+    let spans = regex.find_all(digest_rx(r"\x1b\[[0-9;]*[a-zA-Z]")?, s)
+    for i in 0..spans.len() {
+        let span = spans[i]
+        out.push(s[pos..span.lo]); pos = span.hi
+    }
+    out.push(s[pos..s.len()]); out
+}
+
+priv fn digest_filter(s: str, fmt: str) -> str fails { regex.Refused } {
+    let progress = digest_rx(match fmt {
+        "cargo" => r"^(\s*((Compiling|Downloaded|Updating|Adding|Generated|Checking|Locking|Finished|Doc-tests)\s|Downloading|Fetching|Documenting|Blocking)|\s+Running\s|\s*running \d+ tests?$)",
+        "pytest" => r"^(cachedir:|plugins:|collecting|platform |rootdir:|Installed \d+ packages)",
+        "go" => r"^=== RUN\s+\S+",
+        "gradle" => r"^>\s+Task\s+:\S+\s*(UP-TO-DATE|NO-SOURCE|FROM-CACHE)?$",
+        "mypy" => r"^\s*(Downloading|Downloaded|Installed|Resolved)",
+        _ => r"^(\[\s*\d+%\]\s+(Built target|Building|Linking|Generating)|\[\d+/\d+\]\s+\S+|make\[\d+\]: (Entering directory|Leaving directory|Nothing to be done)|Building for debugging|Build complete!)",
+    })?
+    let passed = digest_rx(match fmt {
+        "cargo" => r"^\s*test \S+ \.\.\. ok$",
+        "pytest" => r"^\S+\.py::\S+\s+PASSED",
+        _ => r"^---\s+PASS:\s+\S+\s+\(\S+\)",
+    })?
+    let skip = digest_rx(r"^---\s+SKIP:\s+\S+\s+\(\S+\)")?
+    let frame = digest_rx(r"^\s*(testing\.|runtime\.|created by testing\.|/\S*/src/(testing|runtime)/\S+\.go:\d+)")?
+    let banner = digest_rx(r"Welcome to Gradle|Here are the highlights| - |For more details see|To honour the JVM|Daemon will be stopped|actionable task")?
+    let diag = digest_rx(BUILD_DIAG)?
+    let context = digest_rx(r"^(\s*\d+\s*\||\s+\|.*[\^~])")?
+    let body: Vec<str> = []
+    let finished = ""
+    let count: u64 = 0
+    let passes: u64 = 0
+    let skips: u64 = 0
+    let frames: u64 = 0
+    let in_banner = false
+    let after_diag = false
+    let remaining: u64 = 0
+    for raw in s.lines() {
+        let line = std.text.trim_end(raw)
+        if line.is_empty() && fmt != "pytest" { after_diag = false; continue }
+        if fmt == "gradle" {
+            if regex.is_match(banner, line) { in_banner = true; continue }
+            if in_banner && line.starts_with("- ") { continue }
+            in_banner = false
+        }
+        if regex.is_match(progress, line) {
+            count += 1
+            if fmt == "cargo" && line.contains("Finished") { finished = line.trim() }
+            continue
+        }
+        if (fmt == "cargo" || fmt == "pytest" || fmt == "go") && regex.is_match(passed, line) { passes += 1; continue }
+        if fmt == "go" {
+            if regex.is_match(skip, line) { skips += 1; continue }
+            if regex.is_match(frame, line) { frames += 1; continue }
+        }
+        if fmt == "compiler" {
+            if regex.is_match(diag, line) { after_diag = true; remaining = 2 }
+            else if after_diag && regex.is_match(context, line) {
+                if remaining == 0 { continue }
+                remaining -= 1
+            } else { after_diag = false }
+        }
+        body.push(move line)
+    }
+    let head: Vec<str> = []
+    if !finished.is_empty() { head.push(move finished) }
+    if passes > 0 { head.push("($passes passing tests stripped)") }
+    if skips > 0 { head.push("($skips skipped tests stripped)") }
+    if frames > 0 { head.push("($frames testing/runtime framework frames stripped)") }
+    if count > 0 {
+        if fmt == "gradle" { head.push("($count gradle tasks ok, stripped)") }
+        if fmt == "mypy" { head.push("($count install/progress lines stripped)") }
+        if fmt == "compiler" { head.push("($count compile/link progress lines stripped)") }
+    }
+    head.push(std.text.join(body, "\n"))
+    std.text.join(head, "\n").trim()
+}
+
+priv fn digest_run(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed, regex.Refused } {
+    let format = "auto"
+    let show = false
+    let file: Option<str> = .None
+    let positional = false
+    let i: u64 = 1
+    while i < a.len() {
+        let arg = a[i]
+        if !positional && arg == "--" { positional = true }
+        else if !positional && arg == "--show-format" { show = true }
+        else if !positional && arg == "--format" {
+            i += 1
+            if i == a.len() { std.sys.Stdio.eprintln("Missing --format value"); return 2 }
+            format = a[i].clone()
+        } else if !positional && arg.starts_with("--format=") { format = arg[9..arg.len()].clone() }
+        else if !positional && (arg == "--help" || arg == "-h") {
+            std.sys.Stdio.write_out(std.bytes.of_str("Usage: themble digest [--format FORMAT] [--show-format] [FILE]\nFormats: auto, cargo, pnpm, tsc, pytest, ci, go, gradle, ruff, mypy, compiler\n"))?
+            return 0
+        } else if (!positional && arg.starts_with("-") && arg != "-") || file.is_some() {
+            std.sys.Stdio.eprintln("Unexpected argument: $arg"); return 2
+        } else { file = .Some(arg.clone()) }
+        i += 1
+    }
+    let text = if file is .Some(path) { std.sys.Fs.read_text(path)? } else {
+        let b = std.bytes.Bytes.new()
+        while std.sys.Stdio.read_in(mut b)? > 0 {}
+        b.to_str()?
+    }
+    let plain = digest_clean(text)?
+    let fmt = if format == "auto" { digest_detect(plain)? } else { digest_format(format) }
+    if fmt.is_empty() {
+        std.sys.Stdio.eprintln("Unknown --format value: $format. Valid: cargo, pnpm, tsc, pytest, ci, auto.")
+        return 1
+    }
+    if show { std.sys.Stdio.eprintln("[digest] format=$fmt") }
+    let out = match fmt {
+        "unknown" => std.text.trim_end(text),
+        "ci" => digest_ci(plain)?,
+        "pnpm" | "tsc" | "ruff" => digest_grouped(plain, fmt)?,
+        _ => digest_filter(plain, fmt)?,
+    }
+    std.sys.Stdio.write_out(std.bytes.of_str("$out\n"))?
+    0
+}
+
+pub fn digest_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    digest_run(a) catch {
+        std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("I/O error: $path"); 1 },
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("Invalid UTF-8 input"); 1 },
+        regex.Refused { why, .. } => { std.sys.Stdio.eprintln("Digest regex error: $why"); 1 },
+    }
+}
+
+priv fn digest_grouped(s: str, fmt: str) -> str fails { regex.Refused } {
+    let progress = digest_rx(r"^(\s*(╭|│|╰)|Progress:|Already up to date|Lockfile is up to date|Packages: |[+-]{2,}$|node_modules/\.pnpm|Resolving:|Fetched\s)")?
+    let pattern = digest_rx(match fmt {
+        "pnpm" => r"^(?:npm\s+)?warn\s+deprecated\s+(\S+)",
+        "ruff" => r"^([^:\s]+\.py):(\d+):(\d+):\s+([A-Z]+\d+)\s+(.+)$",
+        _ => r"^(.+\.[jt]sx?)\((\d+),(\d+)\): error (TS\d+): (.+)$",
+    })?
+    let colon = digest_rx(r"^(.+\.[jt]sx?):(\d+):(\d+) - error (TS\d+): (.+)$")?
+    let counts: Map<str, u64> = Map.new()
+    let examples: Map<str, str> = Map.new()
+    let codes: Vec<str> = []
+    let other: Vec<str> = []
+    let total: u64 = 0
+    for raw in s.lines() {
+        let line = std.text.trim_end(raw)
+        if line.is_empty() || (fmt == "pnpm" && regex.is_match(progress, line)) { continue }
+        let hit = pattern.captures(line)
+        if hit.is_none() && fmt == "tsc" { hit = colon.captures(line) }
+        let .Some(c) = hit else { other.push(move line); continue }
+        let code = c.text(line, if fmt == "pnpm" { 1 } else { 4 }) ?? ""
+        let n = (counts.get(code) ?? 0) + 1
+        if n == 1 { codes.push(code.clone()) }
+        counts.insert(code.clone(), n)
+        total += 1
+        if fmt != "pnpm" && n <= 3 {
+            let file = c.text(line, 1) ?? ""
+            let ln = std.num.parse_u64(c.text(line, 2) ?? "") ?? 0
+            let msg = (c.text(line, 5) ?? "").trim()
+            let sample = examples.get(code) ?? ""
+            sample.push("\n  $file:$ln: $msg")
+            examples.insert(code.clone(), move sample)
+        }
+    }
+    let rest = std.text.join(other, "\n")
+    if total == 0 { return rest.trim() }
+    let out: Vec<str> = []
+    if fmt != "ruff" && !rest.is_empty() { out.push("$rest\n") }
+    if fmt == "pnpm" {
+        codes.sort()
+        out.push("-- deprecated packages: ${codes.len()} unique --")
+        for i in 0..std.num.min(codes.len(), 5) {
+            let code = codes[i]
+            let n = counts.get(code) ?? 0
+            out.push(if n > 1 { "  $code x$n" } else { "  $code" })
+        }
+        if codes.len() > 5 { out.push("  ... +${codes.len() - 5} more") }
+    } else {
+        codes.sort_by { a, b => (counts.get(b) ?? 0).cmp(counts.get(a) ?? 0) }
+        let label = if fmt == "ruff" { "violations" } else { "errors" }
+        if fmt == "ruff" { out.push("=== ruff: $total violations, ${codes.len()} unique rules ===") }
+        else { out.push("=== TypeScript errors: $total total, ${codes.len()} unique codes ===") }
+        for code in codes {
+            let n = counts.get(code) ?? 0
+            let sample = examples.get(code) ?? ""
+            out.push("[$code] $n $label:$sample")
+            if n > 3 { out.push("  ... +${n - 3} more") }
+        }
+        if fmt == "ruff" { out.push(rest.clone()) }
+    }
+    std.text.join(out, "\n").trim()
+}
+
+priv fn digest_flush(mut out: Vec<str>, name: str, lines: Vec<str>, failed: bool, open: bool) {
+    let n = lines.len()
+    if !failed { out.push("[ok] $name ($n lines)"); return }
+    let tail = std.num.min(n, 80)
+    let status = if open { "still open" } else { "$n lines" }
+    out.push("━━━ FAILED GROUP: $name ($status, tail $tail) ━━━")
+    for i in (n - tail)..n { out.push(lines[i].clone()) }
+    if !open { out.push("━━━ END $name ━━━") }
+}
+
+priv fn digest_ci(s: str) -> str fails { regex.Refused } {
+    let prefix = digest_rx(CI_PREFIX)?
+    let bare = digest_rx(r"^﻿?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z\s?")?
+    let error = digest_rx(r"(?i)\b(error|FAIL|failed|panic|fatal|cannot find|undefined reference|exit code [1-9])\b")?
+    let out: Vec<str> = []
+    let lines: Vec<str> = []
+    let name = ""
+    let failed = false
+    for raw in s.lines() {
+        let start = if regex.find(prefix, raw) is .Some(p) { p.hi } else if regex.find(bare, raw) is .Some(t) { t.hi } else { 0 }
+        let line = std.text.trim_end(raw[start..raw.len()])
+        if line.is_empty() || line.contains("##[debug]") { continue }
+        if !line.starts_with("##[section]") {
+            let pos = line.find("##[group]") ?? line.len()
+            if pos < line.len() {
+                name = line[(pos + 9)..line.len()].trim()
+                if name.is_empty() { name = "(unnamed)" }
+                lines.clear(); failed = false; continue
+            }
+            if line.contains("##[endgroup]") {
+                if !name.is_empty() { digest_flush(mut out, name, lines, failed, false) }
+                name = ""; lines.clear(); continue
+            }
+            if line.contains("##[error]") || (!line.contains("##[warning]") && regex.is_match(error, line)) { failed = true }
+        }
+        if name.is_empty() { out.push(move line) } else { lines.push(move line) }
+    }
+    if !name.is_empty() && !lines.is_empty() { digest_flush(mut out, name, lines, failed, true) }
+    std.text.join(out, "\n").trim()
+}
+
+test "digest detects build tools and preserves failures" {
+    assert (digest_detect("  Compiling foo v1.2") ?? "") == "cargo"
+    assert (digest_filter("  Compiling foo v1.2\ntest a ... ok\nerror: bad", "cargo") ?? "") == "(1 passing tests stripped)\nerror: bad"
+    assert (digest_detect("=== RUN TestFoo\n--- FAIL: TestFoo (1s)") ?? "") == "go"
+    assert (digest_detect("[1/4] Compiling Demo") ?? "") == "compiler"
+    assert (digest_detect("BUILD FAILED") ?? "") == "gradle"
+    assert (digest_detect("x.py::test_a PASSED") ?? "") == "pytest"
+    assert (digest_detect("x.py:2: error: bad") ?? "") == "mypy"
+    assert (digest_detect("plain text") ?? "") == "unknown"
+}
+
+test "digest groups diagnostics and deprecations" {
+    let ts = "a.ts(1,2): error TS123: bad\nb.ts:2:3 - error TS123: worse"
+    assert (digest_grouped(ts, "tsc") ?? "").contains("[TS123] 2 errors:\n  a.ts:1: bad\n  b.ts:2: worse")
+    assert (digest_grouped("a.py:1:2: F401 unused", "ruff") ?? "").contains("[F401] 1 violations:")
+    assert (digest_grouped("warn deprecated a\nnpm warn deprecated a", "pnpm") ?? "").ends_with("  a x2")
+}
+
+test "digest collapses successful CI groups and keeps open failures" {
+    let log = "job\tstep\t2026-01-01T00:00:00.000Z ##[group]setup\nok\n##[endgroup]\n##[group]build\nerror: bad"
+    assert (digest_ci(log) ?? "") == "[ok] setup (1 lines)\n━━━ FAILED GROUP: build (still open, tail 1) ━━━\nerror: bad"
+}

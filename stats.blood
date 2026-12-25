@@ -1,0 +1,150 @@
+namespace themble
+
+@derive(std.Json)
+priv struct StatsRecord {
+    ts: f64
+    call: str
+    results: u64
+    snippet_chars: u64
+    file_chars: u64
+}
+
+priv fn stats_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let home = std.os.env("HOME") ?? "."
+    let dir = "$home/.themble"
+    let legacy = "$home/.semble"
+    if !(std.sys.Fs.exists(dir) ?? true) && (std.sys.Fs.exists("$legacy/savings.jsonl") ?? false) {
+        std.sys.Fs.rename(legacy, dir) ?? ()
+    }
+    dir
+}
+
+priv fn stats_now() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1000000000
+}
+
+pub fn record_call(call: str, root: str, results: [SearchResult]) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    // Keep queries and paths out of the shared Rust/Blood history.
+    let seen: Set<str> = Set.new()
+    let snippets: u64 = 0
+    let files: u64 = 0
+    for r in results {
+        snippets += r.chunk.content.len()
+        let path = r.chunk.file_path
+        if seen.insert(path.clone()) {
+            files += try { std.sys.Fs.stat(std.path.join(root, path))?.len } catch { std.sys.IoError { .. } => 0 }
+        }
+    }
+    let row = StatsRecord { ts: stats_now().to_f64(), call: call.clone(), results: results.len(), snippet_chars: snippets, file_chars: files }
+    let dir = stats_dir()
+    std.sys.Fs.create_dir(dir) ?? ()
+    let fd = std.sys.Fs.open("$dir/savings.jsonl", .Append) ?? return
+    let line = "${std.json.encode(row)}\n"
+    std.sys.Fs.write_all(fd, line) ?? ()
+    std.sys.Fs.close_quiet(move fd)
+}
+
+pub fn record_search(query: str, root: str, results: [SearchResult]) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    record_call("search", root, results)
+}
+
+@derive(Copy)
+priv struct StatsBucket {
+    calls: u64 = 0
+    files: u64 = 0
+    saved: u64 = 0
+}
+
+priv fn StatsBucket.add(mut b: StatsBucket, r: StatsRecord) {
+    b.calls += 1
+    b.files += r.file_chars
+    if r.file_chars > r.snippet_chars { b.saved += r.file_chars - r.snippet_chars }
+}
+
+priv fn stats_count(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    "${std.text.fmt_f64_fixed(n.to_f64() / 1000.0, 1)}k"
+}
+
+priv fn StatsBucket.row(b: StatsBucket, label: str) -> str {
+    let tokens = b.saved / 4
+    let amount = if tokens >= 1000000 { "${std.text.fmt_f64_fixed(tokens.to_f64() / 1000000.0, 1)}M" } else { stats_count(tokens) }
+    let ratio = if b.files == 0 { 0.0 } else { b.saved.to_f64() / b.files.to_f64() }
+    let filled = (ratio * 16.0).round().to_u64()
+    let bar = std.text.repeat("█", filled)
+    bar.push(std.text.repeat("░", 16 - filled))
+    let pct = if b.files == 0 { "" } else { " (${(ratio * 100.0).round().to_u64()}%)" }
+    let out = "  "
+    std.text.push_pad_end(mut out, label, 14, std.text.Char(' '))
+    std.text.push_pad_end(mut out, stats_count(b.calls), 6, std.text.Char(' '))
+    out.push("  [$bar]  ~$amount tokens$pct\n")
+    out
+}
+
+priv fn stats_report(text: str, today: i64, verbose: bool) -> str {
+    let daily = StatsBucket {}
+    let week = StatsBucket {}
+    let all = StatsBucket {}
+    let counts: Map<str, u64> = Map.new()
+    for line in text.lines() {
+        let r: StatsRecord = std.json.decode(line) ?? continue
+        let day = r.ts.to_i64() / 86400
+        all.add(r)
+        if day > today - 7 { week.add(r) }
+        if day == today { daily.add(r) }
+        if verbose {
+            let n = counts.get_cloned(r.call) ?? 0
+            counts.insert(r.call.clone(), n + 1)
+        }
+    }
+    let heavy = std.text.repeat("═", 64)
+    let light = std.text.repeat("─", 64)
+    let out = "\n  Themble Token Savings\n  $heavy\n  Period        Calls   Savings\n  $light\n"
+    out.push(daily.row("Today"))
+    out.push(week.row("Last 7 days"))
+    out.push(all.row("All time"))
+    if counts.len() > 0 {
+        out.push("\n  Usage Breakdown\n  $light\n  Call type         Calls\n")
+        let keys = counts.keys()
+        keys.sort()
+        for key in keys {
+            out.push("  ")
+            std.text.push_pad_end(mut out, key, 16, std.text.Char(' '))
+            out.push("  ${stats_count(counts.get_cloned(key) ?? 0)}\n")
+        }
+        out.push("  $heavy\n")
+    }
+    out
+}
+
+pub fn savings_cli(a: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let verbose = false
+    for i in 1..a.len() {
+        if a[i] == "--verbose" { verbose = true }
+        else if a[i] == "--help" || a[i] == "-h" {
+            std.sys.Stdio.write_out("Usage: themble savings [--verbose]\n") ?? ()
+            return 0
+        } else { std.sys.Stdio.eprintln("Unknown argument: ${a[i]}"); return 2 }
+    }
+    let path = "${stats_dir()}/savings.jsonl"
+    let report = try {
+        if std.sys.Fs.exists(path)? { stats_report(std.sys.Fs.read_text(path)?, stats_now() / 86400, verbose) }
+        else { "No stats yet. Run a search first.\n" }
+    } catch {
+        std.sys.IoError { .. } => "Error reading stats: $path\n",
+        std.Malformed { .. } => "Error reading stats: invalid UTF-8\n",
+    }
+    std.sys.Stdio.write_out(report) ?? return 1
+    0
+}
+
+test "savings skips broken lines and clamps each search before summing" {
+    let a = StatsRecord { ts: 864000.0, call: "search", results: 1, snippet_chars: 4, file_chars: 20 }
+    let b = StatsRecord { ts: 259200.0, call: "find_related", results: 2, snippet_chars: 30, file_chars: 4 }
+    let report = stats_report("${std.json.encode(a)}\nbroken\n${std.json.encode(b)}", 10, true)
+    assert report.contains("Today         1       [█████████████░░░]  ~4 tokens (80%)")
+    assert report.contains("Last 7 days   1")
+    assert report.contains("All time      2")
+    assert report.contains("~4 tokens (67%)")
+    assert report.contains("find_related      1\n  search            1")
+}

@@ -4,26 +4,28 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Development
 
-Rust crate with one binary (`src/main.rs`, clap CLI) and a library (`src/lib.rs`) of the same name, `themble`.
+Blood 0.0.22 package (`package.blood`, entry `themble.main`) with a Tree-sitter C shim (`csrc/shim.c`, `tools/build-native.sh`) and `m2v_bd` Model2Vec encoder.
 
 ```bash
-cargo build 2>&1 | themble digest
-cargo test 2>&1 | themble digest                 # unit tests live inline (#[cfg(test)]) in src/
-cargo test <name_substring> 2>&1 | themble digest  # single test or module, e.g. cargo test digest::
-cargo clippy 2>&1 | themble digest
-cargo install --path .                           # update the `themble` on PATH after changes
+blood pkg fetch
+./tools/build-native.sh
+blood check
+blood test                                       # unit tests live inline (`test "..."`) across *.blood
+blood test -k "<substring>"                      # single test subset
+blood build --release -o themble
+python3 tools/smoke.py
 ```
 
-First run downloads the default embedder `minishlab/blink-code-16M-int8` from HuggingFace. `find-pattern` shells out to the external `ast-grep` binary.
+First run downloads the default dense embedder `minishlab/blink-code-16M-int8` and sparse model `minishlab/shimmer` via `curl` (`m2v-bd`). `find-pattern` shells out to the external `ast-grep` binary.
 
 ## Architecture
 
 Search pipeline (the core path):
-`file_walker` (gitignore-aware walk) → `chunking` (Tree-sitter AST chunks) → `index/` (`create_index_from_path` builds `ThembleIndex`: learned sparse index via `sparse.rs` (`minishlab/shimmer`) + Model2Vec static embeddings via `encoder.rs`) → `search.rs` (`search_sparse` / `search_hybrid`, RRF fusion) → `ranking/` (query-type alpha weighting, definition/identifier/file-coherence boosts, noise penalties) → `outline.rs` / `main.rs` printers (`--outline`, `--compact`, `--json`).
+`walker.blood` (gitignore-aware walk) → `chunking.blood` (Tree-sitter AST chunks via `ast.blood` + `csrc/shim.c`) → `index.blood` (`build_index` builds `CodeIndex` with BLAKE3-verified incremental snapshots: learned sparse index (`minishlab/shimmer`) + Model2Vec static embeddings via `models.blood`, plus `DependencyGraph`) → `search.blood` / `search_rank.blood` (RRF fusion, query-type alpha weighting, definition/stem/file-coherence/sibling/graph boosts, noise penalties) → `text_outline.blood` / `search_cli.blood` printers (`--outline`, `--compact`, `--group`, `--json`, `--strip`).
 
-Other subcommands are mostly independent modules: `tree.rs` (map with top-level symbols), `graph.rs` (`deps` / `impact` import graph, `--dot`), `plan.rs` (candidate starting points with confidence), `digest.rs` (build/test/CI log compression; per-tool format detection), `tokens.rs`/`stats.rs`. Git URLs passed as `path` are shallow-cloned (`is_git_url`).
+Other subcommands: `tree.blood` (map with top-level symbols), `graph*.blood` (`deps` / `impact` import graph, `--dot`, `--tree`), `plan.blood` (candidate starting points with confidence), `digest.blood` (build/test/CI log compression; per-tool format detection), `pattern.blood` (`ast-grep` wrapper), `text_tokens.blood`/`stats.blood`. Git URLs passed as `path` are shallow-cloned (`remote.blood`).
 
-Retrieval quality is tracked by the 100-query eval in `docs/eval_set_100.json`, with results in `docs/benchmark_100.md` and the README Benchmarks section. Re-check it when changing chunking, ranking, or either model: `python3 scripts/bench.py <binary> <repo> docs/eval_set_100.json`. Also run it on outside repos with `~/.cache/themble-eval docs/eval_external.json` as the last two arguments; tune only on its dev split. Head-to-head vs `semble` (both on PATH): `python3 scripts/compare_semble.py . docs/eval_set_100.json`.
+Retrieval quality is tracked on pinned external repos with `python3 scripts/bench.py ./themble ~/.cache/themble-eval docs/eval_external.json` (tune only on its dev split) and on this repo with `python3 scripts/bench.py ./themble . docs/eval_set_100.json`.
 
 ## Using themble in this repo
 

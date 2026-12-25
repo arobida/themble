@@ -1,0 +1,108 @@
+namespace themble
+
+pub struct SparseRow { indices: Vec<u32>, values: Vec<f32> }
+
+// Rust passes None for both sparse token limits and 1.0 for query weighting.
+priv fn sparse_config(config: [u8], query: bool) -> std.bytes.Bytes fails { std.json.Bad } {
+    let root = std.json.Cursor.new(config)
+    let out = std.bytes.Bytes.new()
+    out.push_str(r#"{"max_length":null"#)
+    if query { out.push_str(r#","norm_coefficient":1.0"#) }
+    while root.next_field()? is .Some(field) {
+        let key = field.key_str()?
+        if key == "max_length" || (query && key == "norm_coefficient") { continue }
+        out.push_str(",${std.json.encode(key)}:")
+        out.push_bytes(field.value.raw()?)
+    }
+    if !root.at_end() { fail std.json.Bad { at: root.offset(), expected: "end of config", found: .Other } }
+    out.push_str("}")
+    out
+}
+
+test "sparse config removes truncation and overrides only query weighting" {
+    let cfg = std.bytes.of_str(r#"{"max_length":12,"norm_coefficient":2,"k1":0.2}"#)
+    assert sparse_config(cfg, true)?.into_str()? == r#"{"max_length":null,"norm_coefficient":1.0,"k1":0.2}"#
+    assert sparse_config(cfg, false)?.into_str()? == r#"{"max_length":null,"norm_coefficient":2,"k1":0.2}"#
+}
+
+pub fn load_encoder(mode: str) -> Option<m2v_bd.Encoder> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    load_model(mode, "minishlab/blink-code-16M-int8")
+}
+
+priv fn load_model(mode: str, dense: str) -> Option<m2v_bd.Encoder> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let name = if mode == "dense" { std.sys.Env.var_non_empty("THEMBLE_MODEL_PATH") ?? dense }
+        else { std.sys.Env.var_non_empty("THEMBLE_SPARSE_MODEL_PATH") ?? "minishlab/shimmer" }
+    try {
+        let files = m2v_bd.resolve_model_files(name)?
+        let config = std.sys.Fs.read(files.config)?
+        let query = mode == "query"
+        if mode != "dense" { config = sparse_config(config, query)?.into_vec() }
+        let encoder = m2v_bd.Encoder.from_bytes(std.sys.Fs.read(files.tokenizer)?, std.sys.Fs.read(files.model)?, config, query)?
+        if (encoder is .Dense(_)) != (mode == "dense") {
+            std.sys.Stdio.eprintln("Wrong model type for $mode: $name")
+            return .None
+        }
+        .Some(move encoder)
+    } catch {
+        m2v_bd.ModelError { message } => { std.sys.Stdio.eprintln("Failed to load $name: $message"); .None },
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: ${kind.message()}"); .None },
+        std.json.Bad { .. } => { std.sys.Stdio.eprintln("Invalid config.json: $name"); .None },
+    }
+}
+
+pub fn dense_row(enc: m2v_bd.Encoder, text: str) -> Vec<f32> {
+    let .Dense(m) = enc else { assert false; return [] }
+    m.encode(text)
+}
+
+pub fn sparse_row(enc: m2v_bd.Encoder, text: str) -> SparseRow {
+    let row = match enc {
+        .Query(m) => m.encode_query(text),
+        .Document(m) => m.encode_document(text),
+        .Dense(_) => { assert false; return SparseRow { indices: [], values: [] } },
+    }
+    let indices: Vec<u32> = Vec.with_capacity(row.indices.len())
+    for id in row.indices { indices.push(id.to_u32()) }
+    SparseRow { indices, values: move row.values }
+}
+
+pub fn encode_cli(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let model = "minishlab/blink-code-16M-int8"
+    let file: Option<str> = .None
+    let inputs: Vec<str> = []
+    let i: u64 = 1
+    while i < a.len() {
+        let arg = a[i]
+        i += 1
+        if arg == "--model" && i < a.len() { model = a[i].clone(); i += 1 }
+        else if arg == "--file" && i < a.len() { file = .Some(a[i].clone()); i += 1 }
+        else if !arg.starts_with("-") && inputs.len() == 0 { inputs.push(arg.clone()) }
+        else { std.sys.Stdio.eprintln("Usage: themble encode [TEXT] [--file PATH] [--model MODEL]"); return 2 }
+    }
+    try {
+        if inputs.len() == 0 {
+            let source = match file {
+                .Some(path) => std.sys.Fs.read_text(path)?,
+                .None => std.sys.Stdio.read_all_bytes(std.u64.MAX)?.into_str()?,
+            }
+            for line in std.text.lines(source) {
+                if std.text.trim(line).len() > 0 { inputs.push(line.clone()) }
+            }
+            if inputs.len() == 0 { std.sys.Stdio.eprintln("No input text."); return 1 }
+        }
+        let .Some(enc) = load_model("dense", model) else { return 1 }
+        let out = std.bytes.Bytes.new()
+        if inputs.len() > 1 { out.push_str("[") }
+        for j in 0..inputs.len() {
+            if j > 0 { out.push_str(",") }
+            out.push_str(std.json.encode(dense_row(enc, inputs[j])))
+        }
+        if inputs.len() > 1 { out.push_str("]") }
+        out.push_str("\n")
+        std.sys.Stdio.write_out(out.view_of())?
+        0
+    } catch {
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: ${kind.message()}"); 1 },
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("Invalid UTF-8 input."); 1 },
+    }
+}

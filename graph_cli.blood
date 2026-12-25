@@ -1,0 +1,163 @@
+namespace themble
+
+priv fn g_next(g: DependencyGraph, p: str, reverse: bool) -> Vec<str> {
+    if reverse { return g.reverse.get(p) ?? [] }
+    if g.files.get_view(p) is .Some(f) { return f.depends_on.clone() }
+    []
+}
+
+priv fn g_tree(g: DependencyGraph, root: str, reverse: bool, depth: u64, prefix: str, mut seen: Set<str>, mut out: str) {
+    let items = g_next(g, root, reverse)
+    for i in 0..items.len() {
+        let last = i + 1 == items.len()
+        let connector = if last { "└── " } else { "├── " }
+        let p = items[i].clone()
+        out.push("$prefix$connector$p")
+        if seen.contains(p) { out.push("  (cycle)\n"); continue }
+        if depth <= 1 {
+            if !g_next(g, p, reverse).is_empty() { out.push("  …") }
+            out.push("\n")
+            continue
+        }
+        out.push("\n")
+        let _ = seen.insert(p.clone())
+        let pad = if last { "    " } else { "│   " }
+        g_tree(g, p, reverse, depth - 1, "$prefix$pad", mut seen, mut out)
+        let _ = seen.remove(p)
+    }
+}
+
+priv fn g_dot(g: DependencyGraph, root: str, reverse: bool) -> str {
+    let command = if reverse { "impact" } else { "deps" }
+    let out = "digraph ${std.json.encode("$command:$root")} {\n  rankdir=LR;\n  node [shape=box, fontname=\"Helvetica\"];\n"
+    let nodes: Set<str> = Set.new()
+    let edges = ""
+    if !reverse {
+        for dep in g_next(g, root, false) {
+            let _ = nodes.insert(dep.clone())
+            edges.push("  ${std.json.encode(root)} -> ${std.json.encode(dep)};\n")
+        }
+    }
+    let targets: Vec<str> = [root.clone()]
+    if reverse { for dep in graph_impact(g, root) { targets.push(dep.clone()) } }
+    for target in targets {
+        for dep in g_next(g, target, true) {
+            let _ = nodes.insert(dep.clone())
+            edges.push("  ${std.json.encode(dep)} -> ${std.json.encode(target)};\n")
+        }
+    }
+    if !edges.is_empty() { let _ = nodes.insert(root.clone()) }
+    let ordered: Vec<str> = []
+    for node in nodes.items_view() { ordered.push(node.clone()) }
+    ordered.sort()
+    for node in ordered {
+        out.push("  ${std.json.encode(node)}")
+        if node == root { out.push(" [style=filled, fillcolor=\"#ffeaa7\", penwidth=2]") }
+        out.push(";\n")
+    }
+    out.push("$edges}\n\n")
+    out
+}
+
+priv fn g_render(g: DependencyGraph, p: str, reverse: bool, json: bool, dot: bool, tree: bool, depth: u64) -> Option<str> {
+    if dot { return .Some(g_dot(g, p, reverse)) }
+    if tree {
+        if !g.files.contains(p) { return .None }
+        let seen: Set<str> = Set.new()
+        let _ = seen.insert(p.clone())
+        let out = "$p\n"
+        g_tree(g, p, reverse, depth, "", mut seen, mut out)
+        return .Some(move out)
+    }
+    if reverse {
+        let affected = graph_impact(g, p)
+        if json { return .Some("${std.json.encode(affected)}\n") }
+        if affected.is_empty() { return .Some("No files affected by changes to $p.\n") }
+        let out = "Impact of $p (${affected.len()} files affected):\n\n"
+        for file in affected { out.push("  $file\n") }
+        return .Some(move out)
+    }
+    let .Some(f) = g.files.get_view(p) else {
+        if json { return .Some("{}\n") }
+        return .None
+    }
+    if json { return .Some("${std.json.encode(f.clone())}\n") }
+    let out = "File: $p\n\n"
+    if !f.symbols.is_empty() {
+        out.push("Symbols (${f.symbols.len()}):\n")
+        for s in f.symbols { out.push("  ${s.kind} ${s.name} (line ${s.line})\n") }
+        out.push("\n")
+    }
+    if !f.depends_on.is_empty() {
+        out.push("Depends on (${f.depends_on.len()}):\n")
+        for dep in f.depends_on { out.push("  $dep\n") }
+        out.push("\n")
+    }
+    let used = g_next(g, p, true)
+    if !used.is_empty() {
+        out.push("Used by (${used.len()}):\n")
+        for dep in used { out.push("  $dep\n") }
+    } else if f.symbols.is_empty() && f.depends_on.is_empty() { out.push("No dependencies or symbols found.\n") }
+    .Some(move out)
+}
+
+pub fn graph_cli(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, TreeSitter } {
+    let json = false
+    let dot = false
+    let tree = false
+    let depth = std.u64.MAX
+    let args: Vec<str> = []
+    let i: u64 = 1
+    while i < a.len() {
+        let arg = a[i].clone()
+        if arg == "--json" { json = true }
+        else if arg == "--dot" { dot = true }
+        else if arg == "--tree" { tree = true }
+        else if arg == "--max-depth" || arg.starts_with("--max-depth=") {
+            let value = ""
+            if arg == "--max-depth" {
+                i += 1
+                if i < a.len() { value = a[i].clone() }
+            } else { value = arg[12..arg.len()].clone() }
+            depth = std.num.parse_u64(value) ?? { std.sys.Stdio.eprintln("Invalid --max-depth: $value"); return 2 }
+        } else if arg.starts_with("-") { std.sys.Stdio.eprintln("Unknown option: $arg"); return 2 }
+        else { args.push(move arg) }
+        i += 1
+    }
+    if args.is_empty() || args.len() > 2 {
+        std.sys.Stdio.eprintln("Usage: themble ${a[0]} FILE [PATH] [--json|--dot|--tree] [--max-depth N]")
+        return 2
+    }
+    let root = args.get(1) ?? "."
+    let .Some(paths) = walk_selected(root, false, []) else { return 1 }
+    let files: Map<str, GraphFile> = Map.new()
+    for p in paths {
+        let .Some(lang) = language_for_path(p) else { continue }
+        if grammar_for(p, lang).is_none() { continue }
+        let source = std.sys.Fs.read_text(std.path.join(root, p)) ?? { continue }
+        if graph_extract(p, lang, source) is .Some(f) { files.insert(p.clone(), move f) }
+    }
+    let g = graph_resolve(move files)
+    let .Some(out) = g_render(g, args[0], a[0] == "impact", json, dot, tree, depth) else {
+        std.sys.Stdio.eprintln("File not found in graph: ${args[0]}")
+        return 1
+    }
+    std.sys.Stdio.write_out(out) ?? { return 1 }
+    0
+}
+
+test "graph CLI renders cycles, depth limits, JSON, DOT and missing files" {
+    provide { TreeSitter } {
+        let files: Map<str, GraphFile> = Map.new()
+        let .Some(a) = graph_extract("a.py", "python", "import b") else { assert false; return }
+        let .Some(b) = graph_extract("b.py", "python", "import a") else { assert false; return }
+        files.insert("a.py", move a)
+        files.insert("b.py", move b)
+        let g = graph_resolve(move files)
+        assert g_render(g, "a.py", false, false, false, true, 3) == .Some("a.py\n└── b.py\n    └── a.py  (cycle)\n")
+        assert g_render(g, "a.py", true, false, false, true, 1) == .Some("a.py\n└── b.py  …\n")
+        assert g_render(g, "a.py", true, true, false, false, 1) == .Some("[\"b.py\"]\n")
+        assert g_dot(g, "a.py", true).contains("\"b.py\" -> \"a.py\"")
+        assert g_render(g, "missing", false, false, false, false, 1).is_none()
+    }
+}

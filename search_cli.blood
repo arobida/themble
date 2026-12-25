@@ -1,0 +1,438 @@
+namespace themble
+
+struct SearchCliArgs {
+    positionals: Vec<str> = []
+    top_k: u64 = 10
+    include_text: bool = false
+    json: bool = false
+    langs: Vec<str> = []
+    paths: Vec<str> = []
+    compact: bool = false
+    strip: bool = false
+    outline: bool = false
+    group: bool = false
+    model: str = ""
+}
+
+struct SearchCliGroup {
+    dir: str
+    score: f64
+    indices: Vec<u64>
+}
+
+fn search_cli_usage(cmd: str) -> str {
+    if cmd == "find-related" {
+        return "Usage: themble find-related FILE LINE [PATH] [-k N] [--json] [--model MODEL] [--include-text-files]"
+    }
+    "Usage: themble search QUERY [PATH] [-k N] [--lang LANG] [--path FILES] [--compact|--outline|--group|--json] [--strip] [--model MODEL] [--include-text-files]"
+}
+
+fn search_cli_u64(s: str) -> Option<u64> {
+    let parsed: Option<u64> = try std.num.parse_u64(s)
+    parsed
+}
+
+fn search_cli_norm_lang(raw: str) -> str {
+    let name = raw.trim().clone()
+    while name.starts_with(".") { name = name[1..name.len()].clone() }
+    let lower = std.text.ascii_lower_str(name)
+    let probe = "x.$lower"
+    language_for_path(probe) ?? lower.clone()
+}
+
+fn search_cli_norm_path(raw: str) -> str {
+    let out = raw.clone()
+    while out.starts_with("./") { out = out[2..out.len()].clone() }
+    while out.len() > 1 && out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+fn search_cli_add_langs(mut args: SearchCliArgs, raw: str) {
+    for item in raw.split(",") { args.langs.push(search_cli_norm_lang(item)) }
+}
+
+fn search_cli_add_paths(mut args: SearchCliArgs, raw: str) {
+    for item in raw.split(",") { args.paths.push(search_cli_norm_path(item)) }
+}
+
+fn search_cli_parse(a: [str], related: bool) -> Option<SearchCliArgs> {
+    let args = SearchCliArgs {}
+    let positional_only = false
+    let i: u64 = 1
+    while i < a.len() {
+        let arg = a[i].clone()
+        if positional_only {
+            args.positionals.push(arg.clone())
+            i += 1
+            continue
+        }
+        if arg == "--" { positional_only = true }
+        else if arg == "--include-text-files" { args.include_text = true }
+        else if arg == "--json" { args.json = true }
+        else if arg == "--model" || arg == "--model=" || arg.starts_with("--model=") {
+            let value = ""
+            if arg == "--model" {
+                i += 1
+                if i >= a.len() { return .None }
+                value = a[i].clone()
+            } else { value = arg[8..arg.len()].clone() }
+            if value.is_empty() { return .None }
+            args.model = value
+        }
+        else if arg == "-k" || arg == "--top-k" || arg.starts_with("--top-k=") || arg.starts_with("-k=") || (arg.starts_with("-k") && arg.len() > 2) {
+            let value = ""
+            if arg == "-k" || arg == "--top-k" {
+                i += 1
+                if i >= a.len() { return .None }
+                value = a[i].clone()
+            } else if arg.starts_with("--top-k=") { value = arg[8..arg.len()].clone() }
+            else if arg.starts_with("-k=") { value = arg[3..arg.len()].clone() }
+            else { value = arg[2..arg.len()].clone() }
+            let .Some(n) = search_cli_u64(value) else { return .None }
+            args.top_k = n
+        }
+        else if !related && arg == "--compact" { args.compact = true }
+        else if !related && arg == "--strip" { args.strip = true }
+        else if !related && arg == "--outline" { args.outline = true }
+        else if !related && arg == "--group" { args.group = true }
+        else if !related && (arg == "--lang" || arg.starts_with("--lang=")) {
+            let value = ""
+            if arg == "--lang" {
+                i += 1
+                if i >= a.len() { return .None }
+                value = a[i].clone()
+            } else { value = arg[7..arg.len()].clone() }
+            search_cli_add_langs(mut args, value)
+        }
+        else if !related && (arg == "--path" || arg == "--path-filter" || arg == "--path=" || arg == "--path-filter=" || arg.starts_with("--path=") || arg.starts_with("--path-filter=")) {
+            let value = ""
+            if arg == "--path" || arg == "--path-filter" {
+                i += 1
+                if i >= a.len() { return .None }
+                value = a[i].clone()
+            } else if arg.starts_with("--path-filter=") { value = arg[14..arg.len()].clone() }
+            else { value = arg[7..arg.len()].clone() }
+            search_cli_add_paths(mut args, value)
+        }
+        else if arg.starts_with("-") { return .None }
+        else { args.positionals.push(arg.clone()) }
+        i += 1
+    }
+    .Some(move args)
+}
+
+fn search_cli_json_opt(value: Option<str>) -> str {
+    if value is .Some(s) { return std.json.encode(s) }
+    "null"
+}
+
+fn search_cli_fmt_score(score: f64, decimals: u64) -> str {
+    std.text.fmt_f64_fixed_ties_even(score, decimals)
+}
+
+fn search_cli_result_json(r: SearchResult, strip: bool) -> str {
+    let content = if strip { text_strip(r.chunk.content, r.chunk.language) } else { r.chunk.content.clone() }
+    let scope: Option<str> = if strip { .None } else { r.chunk.scope.clone() }
+    let is_test = if strip { false } else { r.chunk.is_test }
+    // serde skips `symbols` and skips empty `match_lines`; keep the same schema.
+    let out = "{\"chunk\":{\"content\":"
+    out.push(std.json.encode(content))
+    out.push(",\"file_path\":")
+    out.push(std.json.encode(r.chunk.file_path))
+    out.push(",\"start_line\":${r.chunk.start_line}")
+    out.push(",\"end_line\":${r.chunk.end_line}")
+    out.push(",\"language\":")
+    out.push(search_cli_json_opt(r.chunk.language))
+    out.push(",\"scope\":")
+    out.push(search_cli_json_opt(scope))
+    out.push(",\"is_test\":")
+    out.push(if is_test { "true" } else { "false" })
+    out.push("},\"score\":")
+    out.push(std.json.encode(r.score))
+    if !r.match_lines.is_empty() {
+        out.push(",\"match_lines\":[")
+        for i in 0..r.match_lines.len() {
+            if i > 0 { out.push(",") }
+            let m = r.match_lines[i]
+            out.push("{\"line\":${m.line},\"content\":")
+            out.push(std.json.encode(m.content))
+            out.push("}")
+        }
+        out.push("]")
+    }
+    out.push("}")
+    out
+}
+
+fn search_cli_json(results: [SearchResult], strip: bool) -> str {
+    let out = "["
+    for i in 0..results.len() {
+        if i > 0 { out.push(",") }
+        out.push(search_cli_result_json(results[i], strip))
+    }
+    out.push("]\n")
+    out
+}
+
+fn search_cli_truncate(line: str, max_len: u64) -> str {
+    let trimmed = line.trim()
+    if trimmed.len() <= max_len { return trimmed.clone() }
+    let i: u64 = 0
+    let count: u64 = 0
+    let limit = max_len - 3
+    while i < trimmed.len() && count < limit {
+        i += trimmed.decode_char(i).len
+        count += 1
+    }
+    let out = trimmed[0..i].clone()
+    out.push("...")
+    out
+}
+
+fn search_cli_parent(path: str) -> str {
+    let slash = path.rfind("/") ?? std.u64.MAX
+    if slash == std.u64.MAX { return "" }
+    if slash == 0 { return "/" }
+    path[0..slash].clone()
+}
+
+fn search_cli_file_name(path: str) -> str {
+    let slash = path.rfind("/") ?? std.u64.MAX
+    if slash == std.u64.MAX { return path.clone() }
+    path[slash + 1..path.len()].clone()
+}
+
+fn search_cli_format_results(header: str, results: [SearchResult]) -> str {
+    let lines: Vec<str> = [header.clone(), ""]
+    for i in 0..results.len() {
+        let r = results[i]
+        lines.push("## ${i + 1}. ${r.chunk.location()}  [score=${search_cli_fmt_score(r.score, 3)}]")
+        if !r.match_lines.is_empty() {
+            for m in r.match_lines { lines.push("  L${m.line}: ${m.content}") }
+        } else {
+            lines.push("```")
+            lines.push(r.chunk.content.trim().clone())
+            lines.push("```")
+        }
+        lines.push("")
+    }
+    std.text.join(lines, "\n")
+}
+
+fn search_cli_compact(query: str, results: [SearchResult]) -> str {
+    let out = ""
+    for r in results {
+        out.push("${search_cli_fmt_score(r.score, 4)}\t${r.chunk.file_path}:${r.chunk.start_line}-${r.chunk.end_line}\n")
+        if r.match_lines.is_empty() {
+            let preview = text_signature_near(r.chunk, [], query)
+            if !preview.is_empty() {
+                let label = if text_is_definition_line(preview) { "sig" } else { "preview" }
+                out.push("  $label:\t${search_cli_truncate(preview, 120)}\n")
+            }
+        } else {
+            for m in r.match_lines {
+                out.push("  L${m.line}:\t${search_cli_truncate(m.content, 120)}\n")
+            }
+        }
+    }
+    out
+}
+
+fn search_cli_outline(query: str, results: [SearchResult]) -> str {
+    let out = ""
+    for r in results {
+        let sig = text_signature_near(r.chunk, r.match_lines, query)
+        if sig.is_empty() { sig = "(lines ${r.chunk.start_line}-${r.chunk.end_line})" }
+        let suffix = if r.match_lines.is_empty() { "" } else { " [${r.match_lines.len()}m]" }
+        out.push("${search_cli_fmt_score(r.score, 4)} ${r.chunk.file_path}:${r.chunk.start_line}-${r.chunk.end_line}$suffix\n  $sig\n")
+    }
+    out
+}
+
+fn search_cli_grouped(results: [SearchResult]) -> str {
+    let groups: Vec<SearchCliGroup> = []
+    for i in 0..results.len() {
+        let r = results[i]
+        let dir = search_cli_parent(r.chunk.file_path)
+        let found = groups.len()
+        for j in 0..groups.len() {
+            if groups[j].dir == dir { found = j; break }
+        }
+        if found == groups.len() {
+            groups.push(SearchCliGroup { dir, score: r.score, indices: [i] })
+        } else {
+            groups[found].indices.push(i)
+            if r.score > groups[found].score { groups[found].score = r.score }
+        }
+    }
+    groups.sort_by { a, b => if a.score > b.score { .Less } else if a.score < b.score { .Greater } else { std.text.cmp(a.dir, b.dir) } }
+    let out = ""
+    for group in groups {
+        let has_dir = !group.dir.is_empty()
+        if has_dir { out.push("${group.dir}/\n") }
+        let indent = if has_dir { "  " } else { "" }
+        for j in group.indices {
+            let r = results[j]
+            out.push("$indent${search_cli_fmt_score(r.score, 4)} ${search_cli_file_name(r.chunk.file_path)}:${r.chunk.start_line}-${r.chunk.end_line}\n")
+            let total = r.match_lines.len()
+            for k in 0..total {
+                if k == 3 { break }
+                let m = r.match_lines[k]
+                out.push("$indent  L${m.line}: ${search_cli_truncate(m.content, 100)}\n")
+            }
+            if total > 3 { out.push("$indent  ... (+${total - 3})\n") }
+        }
+    }
+    out
+}
+
+fn search_cli_norm_file(root: str, file: str) -> str {
+    let out = file.clone()
+    while out.starts_with("./") { out = out[2..out.len()].clone() }
+    let base = root.clone()
+    while base.starts_with("./") { base = base[2..base.len()].clone() }
+    while base.len() > 1 && base.ends_with("/") { base = base[0..base.len() - 1].clone() }
+    if !base.is_empty() && base != "." && out.starts_with("$base/") {
+        out = out[base.len() + 1..out.len()].clone()
+    }
+    out
+}
+
+fn search_cli_env(args: SearchCliArgs) -> Option<std.sys.EnvPatch> needs { std.sys.Env } {
+    let patch = std.sys.EnvPatch.new()
+    if args.include_text { patch = patch.set("THEMBLE_INCLUDE_TEXT_FILES", "1") ?? return .None }
+    if !args.model.is_empty() && std.sys.Env.var_non_empty("THEMBLE_MODEL_PATH").is_none() {
+        patch = patch.set("THEMBLE_MODEL_PATH", args.model) ?? return .None
+    }
+    .Some(move patch)
+}
+
+pub fn search_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, TreeSitter } {
+    if a.is_empty() { return 2 }
+    let cmd = a[0].clone()
+    let related = cmd == "find-related"
+    if !related && cmd != "search" { return 2 }
+    let usage = search_cli_usage(cmd)
+    let .Some(args) = search_cli_parse(a, related) else {
+        std.sys.Stdio.eprintln(usage)
+        return 2
+    }
+    if related {
+        if args.positionals.len() < 2 || args.positionals.len() > 3 {
+            std.sys.Stdio.eprintln(usage)
+            return 2
+        }
+    } else if args.positionals.len() < 1 || args.positionals.len() > 2 {
+        std.sys.Stdio.eprintln(usage)
+        return 2
+    }
+    let raw_file = if related { args.positionals[0].clone() } else { "" }
+    let line: u64 = 0
+    if related {
+        let .Some(n) = search_cli_u64(args.positionals[1]) else {
+            std.sys.Stdio.eprintln(usage)
+            return 2
+        }
+        line = n
+    }
+    let path = if related { args.positionals.get_cloned(2) ?? "." } else { args.positionals.get_cloned(1) ?? "." }
+    let .Some(patch) = search_cli_env(args) else {
+        std.sys.Stdio.eprintln(usage)
+        return 2
+    }
+    let code = provide { std.sys.Env.Overlay(move patch) } {
+        let .Some(idx) = build_index(path, true, !related) else { return 1 }
+        if related {
+            let lookup = search_cli_norm_file(path, raw_file)
+            let .Some(results) = search_related(idx, lookup, line, args.top_k) else {
+                std.sys.Stdio.eprintln("No chunk found at $raw_file:$line.")
+                return 1
+            }
+            record_call("find_related", path, results)
+            let out = if args.json { search_cli_json(results, false) }
+                else if results.is_empty() { "No related chunks found for $raw_file:$line.\n" }
+                else { "${search_cli_format_results("Chunks related to $raw_file:$line", results)}\n" }
+            std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => { return 1 } }
+            0
+        } else {
+            let query = args.positionals[0].clone()
+            let .Some(results) = search_filtered(idx, query, args.top_k, args.langs, args.paths) else { return 1 }
+            record_search(query, path, results)
+            let out = if args.outline { search_cli_outline(query, results) }
+                else if args.group { search_cli_grouped(results) }
+                else if args.compact { search_cli_compact(query, results) }
+                else if args.json && args.strip { search_cli_json(results, true) }
+                else if args.json { search_cli_json(results, false) }
+                else if results.is_empty() { "No results found.\n" }
+                else { "${search_cli_format_results("Search results for: ${std.json.encode(query)}", results)}\n" }
+            std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => { return 1 } }
+            0
+        }
+    }
+    code
+}
+
+test "search cli parses aliases, paths and options" {
+    let search_args = search_cli_parse(["search", "foo", "repo", "-k", "3", "--lang", "py,rs,ts,tsx,js,go,.PY,cpp,unknown,Lang", "--path-filter", "./src/,lib/", "--outline", "--include-text-files", "--model", "m"], false) ?? SearchCliArgs {}
+    assert search_args.positionals.len() == 2 && search_args.positionals[0] == "foo" && search_args.positionals[1] == "repo"
+    assert search_args.top_k == 3 && search_args.outline && search_args.include_text && search_args.model == "m"
+    assert std.text.join(search_args.langs, ",") == "python,rust,typescript,typescript,javascript,go,python,cpp,unknown,lang"
+    assert std.text.join(search_args.paths, ",") == "src,lib"
+    assert search_args.paths.len() == 2 && search_args.paths[0] == "src"
+
+    let related_args = search_cli_parse(["find-related", "./a.py", "12", "repo", "-k", "4", "--json"], true) ?? SearchCliArgs {}
+    assert related_args.positionals.len() == 3 && related_args.positionals[1] == "12"
+    assert related_args.top_k == 4 && related_args.json
+    assert search_cli_parse(["find-related", "a.py", "1", "--outline"], true).is_none()
+    let eq_args = search_cli_parse(["search", "q", "--top-k=7", "--path=./a/"], false) ?? SearchCliArgs {}
+    assert eq_args.top_k == 7 && eq_args.paths.len() == 1 && eq_args.paths[0] == "a"
+    assert search_cli_parse(["search", "q", "-k"], false).is_none()
+    assert search_cli_parse(["search", "q", "--bogus"], false).is_none()
+    assert search_cli_norm_file(".", "./src/a.py") == "src/a.py"
+    assert search_cli_norm_file("/tmp/r/", "/tmp/r/src/a.py") == "src/a.py"
+    assert search_cli_norm_file("repo", "repo/src/a.py") == "src/a.py"
+    assert search_cli_norm_file(".", "src/a.py") == "src/a.py"
+}
+
+test "search cli JSON excludes symbols and matches serde schema" {
+    let c = Chunk { symbols: [SymbolSpan { start: 0, declaration: 0, end: 1, name: .Some("f"), docs: [] }], content: "fn f() {}\n", file_path: "src/a.rs", start_line: 1, end_line: 2, language: .Some("rust"), scope: .Some("mod a"), is_test: true }
+    let hit = SearchResult { chunk: c.clone(), score: 0.5, match_lines: [MatchLine { line: 1, content: "fn f() {}" }] }
+    let plain = SearchResult { chunk: c.clone(), score: 0.25, match_lines: [] }
+    let json = search_cli_json([hit, plain], false)
+    assert !json.contains("\"symbols\"")
+    assert json.contains("\"chunk\":{\"content\":\"fn f() {}\\n\",\"file_path\":\"src/a.rs\",\"start_line\":1,\"end_line\":2,\"language\":\"rust\",\"scope\":\"mod a\",\"is_test\":true}")
+    assert json.contains("\"match_lines\":[{\"line\":1,\"content\":\"fn f() {}\"}]")
+    assert json.contains("{\"chunk\":{\"content\":\"fn f() {}\\n\",\"file_path\":\"src/a.rs\",\"start_line\":1,\"end_line\":2,\"language\":\"rust\",\"scope\":\"mod a\",\"is_test\":true},\"score\":0.25}]")
+    let none = SearchResult { chunk: Chunk { symbols: [], content: "x", file_path: "b.py", start_line: 1, end_line: 1, language: .None, scope: .None, is_test: false }, score: 0.0, match_lines: [] }
+    let json_none = search_cli_json([none], false)
+    assert json_none.contains("\"language\":null,\"scope\":null,\"is_test\":false")
+    assert !json_none.contains("match_lines")
+
+    let comment_chunk = Chunk { symbols: [], content: "// note\nfn run() {\n  a();\n}\n", file_path: "src/a.rs", start_line: 1, end_line: 4, language: .Some("rust"), scope: .Some("mod a"), is_test: true }
+    let stripped = search_cli_json([SearchResult { chunk: comment_chunk, score: 0.5, match_lines: [] }], true)
+    assert !stripped.contains("// note") && !stripped.contains("a();")
+    assert stripped.contains("[... 1 lines]")
+    assert stripped.contains("\"scope\":null,\"is_test\":false")
+}
+
+test "search cli output formatters match Rust shapes" {
+    let with_match = SearchResult { chunk: Chunk { symbols: [], content: "// doc\nfn run() {}\n", file_path: "src/a.rs", start_line: 1, end_line: 2, language: .Some("rust"), scope: .None, is_test: false }, score: 0.5, match_lines: [MatchLine { line: 2, content: "  fn run() {}  " }] }
+    let no_match = SearchResult { chunk: Chunk { symbols: [], content: "// doc\nfn run() {}\n", file_path: "src/a.rs", start_line: 1, end_line: 2, language: .Some("rust"), scope: .None, is_test: false }, score: 0.75, match_lines: [] }
+    assert search_cli_format_results("Search results for: \"run\"", [with_match.clone()]) == "Search results for: \"run\"\n\n## 1. src/a.rs:1-2  [score=0.500]\n  L2:   fn run() {}  \n"
+    assert search_cli_format_results("Header", [no_match.clone()]) == "Header\n\n## 1. src/a.rs:1-2  [score=0.750]\n```\n// doc\nfn run() {}\n```\n"
+    assert search_cli_compact("run", [no_match.clone()]) == "0.7500\tsrc/a.rs:1-2\n  sig:\tfn run() {}\n"
+    assert search_cli_compact("run", [with_match.clone()]) == "0.5000\tsrc/a.rs:1-2\n  L2:\tfn run() {}\n"
+    let comments_only = SearchResult { chunk: Chunk { symbols: [], content: "// only\n", file_path: "src/c.rs", start_line: 3, end_line: 3, language: .Some("rust"), scope: .None, is_test: false }, score: 0.25, match_lines: [] }
+    assert search_cli_outline("run", [with_match]) == "0.5000 src/a.rs:1-2 [1m]\n  fn run() {}\n"
+    assert search_cli_outline("run", [comments_only]) == "0.2500 src/c.rs:3-3\n  (lines 3-3)\n"
+    assert search_cli_truncate("  abcdef  ", 6) == "abcdef"
+    assert search_cli_truncate("abcdef", 5) == "ab..."
+    assert search_cli_truncate("界界界", 5) == "界界..."
+
+    let g1 = SearchResult { chunk: Chunk { symbols: [], content: "x", file_path: "src/a/y.rs", start_line: 1, end_line: 2, language: .Some("rust"), scope: .None, is_test: false }, score: 0.9, match_lines: [MatchLine { line: 1, content: "m1" }, MatchLine { line: 2, content: "m2" }, MatchLine { line: 3, content: "m3" }, MatchLine { line: 4, content: "m4" }] }
+    let g2 = SearchResult { chunk: Chunk { symbols: [], content: "x", file_path: "src/b/z.rs", start_line: 4, end_line: 4, language: .Some("rust"), scope: .None, is_test: false }, score: 0.2, match_lines: [MatchLine { line: 4, content: "m" }] }
+    let g3 = SearchResult { chunk: Chunk { symbols: [], content: "x", file_path: "root.rs", start_line: 1, end_line: 1, language: .Some("rust"), scope: .None, is_test: false }, score: 0.5, match_lines: [] }
+    let grouped = search_cli_grouped([g2, g3, g1])
+    let expected = "src/a/\n  0.9000 y.rs:1-2\n    L1: m1\n    L2: m2\n    L3: m3\n    ... (+1)\n0.5000 root.rs:1-1\nsrc/b/\n  0.2000 z.rs:4-4\n    L4: m\n"
+    assert grouped == expected
+}

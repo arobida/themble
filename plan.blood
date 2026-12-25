@@ -1,0 +1,196 @@
+namespace themble
+
+priv struct PlanCandidate {
+    index: u64
+    rank: f64
+    signature: str
+    evidence: str
+}
+
+@derive(std.Json)
+priv struct PlanStep {
+    title: str
+    command: str
+    reason: str
+}
+
+priv fn plan_quote(s: str) -> str {
+    let safe: Vec<u8> = [46, 47, 95, 45]
+    for i in 0..s.len() {
+        if !std.text.is_ascii_alnum(s.byte(i)) && !safe.contains(s.byte(i)) {
+            let escaped = s.replace("'", "'\\''")
+            return "'$escaped'"
+        }
+    }
+    s.clone()
+}
+
+priv fn plan_words(s: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..=s.len() {
+        if i == s.len() || !std.text.is_ascii_alnum(s.byte(i)) {
+            if i - start >= 3 { words.push(std.text.ascii_lower_str(s[start..i].clone())) }
+            start = i + 1
+        }
+    }
+    words
+}
+
+priv fn plan_overlap(s: str, terms: Vec<str>) -> u64 {
+    let words = plan_words(s)
+    let count: u64 = 0
+    for term in terms { if words.contains(term) { count += 1 } }
+    count
+}
+
+priv fn plan_prefix(s: str, prefixes: [str]) -> bool {
+    for p in prefixes { if s.starts_with(p) { return true } }
+    false
+}
+
+priv fn plan_rank(task: str, results: [SearchResult]) -> Vec<PlanCandidate> {
+    let stop: Vec<str> = ["the", "and", "for", "from", "with", "this", "that", "into", "onto", "when", "then", "than", "what", "where", "which", "while"]
+    let terms = plan_words(task).filter { t => !stop.contains(t) }
+    let ranked: Vec<PlanCandidate> = []
+    for i in 0..results.len() {
+        let r = results[i]
+        let sig = text_signature_near(r.chunk, r.match_lines, task)
+        if sig.is_empty() { sig = "(lines ${r.chunk.start_line}-${r.chunk.end_line})" }
+        let evidence = ""
+        let hits: u64 = 0
+        let structural = false
+        for m in r.match_lines {
+            let s = m.content.trim()
+            for p in ["///", "//!", "//", "#", "/*", "*", "\"\"\"", "'''"] {
+                while s.starts_with(p) { s = s[p.len()..s.len()].clone() }
+            }
+            for p in ["\"\"\"", "'''", "*/"] {
+                while s.ends_with(p) { s = s[0..s.len() - p.len()].clone() }
+            }
+            s = s.trim()
+            while s.starts_with("`") { s = s[1..s.len()].clone() }
+            while s.ends_with("`") { s = s[0..s.len() - 1].clone() }
+            s = s.trim()
+            if s.len() < 8 { continue }
+            let n = plan_overlap(s, terms)
+            let code = plan_prefix(std.text.ascii_lower_str(s), ["use ", "import ", "from ", "const ", "let ", "var ", "pub fn ", "fn ", "def ", "function ", "class "])
+            if n == 0 || (code && n < 2) { continue }
+            if n > hits || (n == hits && (!code || structural)) {
+                hits = n
+                structural = code
+                evidence = s
+            }
+        }
+        let rank = r.score + std.num.min(plan_overlap(r.chunk.file_path, terms), 3).to_f64() * 0.010 + std.num.min(plan_overlap(sig, terms), 3).to_f64() * 0.008 + std.num.min(hits, 4).to_f64() * 0.014
+        if evidence.is_empty() && plan_prefix(std.text.ascii_lower_str(sig), ["fn main", "def main", "pub fn main", "fn new", "pub fn new", "def __init__"]) { rank -= 0.01 }
+        ranked.push(PlanCandidate { index: i, rank, signature: sig, evidence })
+    }
+    ranked.sort_by { a, b => if a.rank > b.rank { .Less } else if a.rank < b.rank { .Greater } else { .Equal } }
+    ranked
+}
+
+priv fn plan_report(task: str, path: str, k: u64, results: [SearchResult], json: bool) -> str {
+    let ranked = plan_rank(task, results)
+    let top = if ranked.is_empty() { 0.0 } else { ranked[0].rank }
+    let confidence = if top >= 0.10 { "high" } else if top >= 0.05 { "medium" } else { "low" }
+    let root = plan_quote(path)
+    let search = "themble search ${plan_quote(task)} $root"
+    let steps: Vec<PlanStep> = [
+        PlanStep { title: "Start broad", command: "$search --outline -k $k", reason: "Find the smallest set of relevant signatures before reading source." },
+        PlanStep { title: "Group if noisy", command: "$search --group -k $k", reason: "Collapse many matches into directory-level clusters." },
+        PlanStep { title: "Narrow precisely", command: "$search --compact -k ${std.num.min(k, 8)}", reason: "Inspect matching lines only after the candidate area is known." }
+    ]
+    let files: Vec<str> = []
+    let code: Vec<str> = ["rs", "py", "js", "jsx", "ts", "tsx", "go", "java", "c", "cc", "cpp", "h", "hpp", "kt", "kts", "swift", "rb", "php", "blood"]
+    for c in ranked {
+        let file = results[c.index].chunk.file_path
+        if files.contains(file) || !code.contains(std.path.extension(file) ?? "") { continue }
+        files.push(file.clone())
+        let args = "${plan_quote(file)} $root"
+        steps.push(PlanStep { title: "Check dependencies", command: "themble deps $args", reason: "Read imports, defined symbols, and direct users before editing." })
+        steps.push(PlanStep { title: "Check impact", command: "themble impact $args", reason: "Estimate the blast radius for changes in this file." })
+        if files.len() == 3 { break }
+    }
+    if json {
+        let out = "{\"task\":${std.json.encode(task)},\"path\":${std.json.encode(path)},\"confidence\":\"$confidence\",\"steps\":${std.json.encode(steps)},\"candidates\":["
+        for i in 0..ranked.len() {
+            if i > 0 { out.push(",") }
+            let c = ranked[i]
+            let r = results[c.index]
+            out.push("{\"file_path\":${std.json.encode(r.chunk.file_path)},\"start_line\":${r.chunk.start_line},\"end_line\":${r.chunk.end_line},\"score\":${std.json.encode(r.score)},\"signature\":${std.json.encode(c.signature)}")
+            if !c.evidence.is_empty() { out.push(",\"evidence\":${std.json.encode(c.evidence)}") }
+            out.push("}")
+        }
+        out.push("]}\n")
+        return out
+    }
+    let out = "Plan for: $task\nPath: $path\nConfidence: $confidence\n"
+    if confidence == "low" { out.push("Low-confidence matches: treat candidates as leads, not facts.\n") }
+    out.push("\nRecommended flow:\n")
+    for i in 0..steps.len() { out.push("${i + 1}. ${steps[i].title}\n   ${steps[i].command}\n   ${steps[i].reason}\n") }
+    if ranked.is_empty() { out.push("\nNo candidate chunks found yet. Try broader natural-language wording.\n") }
+    else { out.push("\nLikely candidates:\n") }
+    for c in ranked {
+        let r = results[c.index]
+        out.push("${std.text.fmt_f64_fixed_ties_even(r.score, 4)} ${r.chunk.location()}\n")
+        if c.evidence.is_empty() { out.push("  ${c.signature}\n") }
+        else {
+            out.push("  ${c.evidence}\n")
+            if c.evidence != c.signature { out.push("  signature: ${c.signature}\n") }
+        }
+    }
+    out
+}
+
+pub fn plan_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, TreeSitter } {
+    let usage = "Usage: themble plan <task> [path] [-k|--top-k N] [--include-text-files] [--json] [--model MODEL]"
+    let patch = std.sys.EnvPatch.new()
+    let args: Vec<str> = []
+    let k: u64 = 8
+    let json = false
+    let i: u64 = 1
+    while i < a.len() {
+        let arg = a[i]
+        if arg == "--json" { json = true }
+        else if arg == "--include-text-files" { patch = patch.set("THEMBLE_INCLUDE_TEXT_FILES", "1") ?? return 2 }
+        else if arg == "-h" || arg == "--help" { std.sys.Stdio.eprintln(usage); return 0 }
+        else if arg == "--model" {
+            i += 1
+            if i == a.len() || a[i].is_empty() { std.sys.Stdio.eprintln(usage); return 2 }
+            if std.sys.Env.var_non_empty("THEMBLE_MODEL_PATH").is_none() {
+                patch = patch.set("THEMBLE_MODEL_PATH", a[i]) ?? return 2
+            }
+        }
+        else if arg == "-k" || arg == "--top-k" {
+            i += 1
+            if i == a.len() { std.sys.Stdio.eprintln(usage); return 2 }
+            k = std.num.parse_u64(a[i]) catch { std.Malformed { .. } => { std.sys.Stdio.eprintln(usage); return 2 }, std.Overflow { .. } => { std.sys.Stdio.eprintln(usage); return 2 } }
+        } else if arg.starts_with("-") { std.sys.Stdio.eprintln("Unsupported plan option: $arg\n$usage"); return 2 }
+        else { args.push(arg.clone()) }
+        i += 1
+    }
+    if args.is_empty() || args.len() > 2 { std.sys.Stdio.eprintln(usage); return 2 }
+    let path = args.get_cloned(1) ?? "."
+    let results = provide { std.sys.Env.Overlay(move patch) } {
+        let .Some(idx) = build_index(path, true, true) else { return 1 }
+        search_rank(idx, args[0], k)
+    }
+    std.sys.Stdio.write_out(plan_report(args[0], path, k, results, json)) catch { std.sys.IoError { .. } => { return 1 } }
+    0
+}
+
+test "plan reranks by evidence, quotes arguments and caps compact results" {
+    let a = Chunk { symbols: [], content: "def main():", file_path: "other.py", start_line: 1, end_line: 1, language: .None, scope: .None, is_test: false }
+    let b = Chunk { symbols: [], content: "\"\"\"Create filmstrip waveform timeline image.\"\"\"\ndef render_timeline():", file_path: "timeline view.py", start_line: 1, end_line: 2, language: .None, scope: .None, is_test: false }
+    let results = [SearchResult { chunk: a, score: 0.10, match_lines: [] }, SearchResult { chunk: b, score: 0.08, match_lines: [MatchLine { line: 1, content: b.content.lines()[0].clone() }] }]
+    let task = "owner's filmstrip waveform timeline"
+    let ranked = plan_rank(task, results)
+    assert ranked[0].index == 1
+    assert ranked[0].evidence == "Create filmstrip waveform timeline image."
+    assert ranked[0].signature == "def render_timeline():"
+    let text = plan_report(task, ".", 12, results, false)
+    assert text.contains("'owner'\\''s filmstrip waveform timeline' . --compact -k 8")
+    assert text.contains("themble deps 'timeline view.py' .")
+    assert plan_report(task, ".", 12, results, true).contains("\"confidence\":\"high\"")
+}

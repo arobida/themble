@@ -1,0 +1,227 @@
+namespace themble
+
+pub struct DependencyGraph {
+    pub files: Map<str, GraphFile>
+    pub reverse: Map<str, Vec<str>>
+}
+
+priv fn g_parent(p: str) -> str { std.path.parent(p) ?? "" }
+
+priv fn g_stem(p: str) -> str {
+    let name = std.path.file_name(p) ?? ""
+    let i = name.len()
+    while i > 0 {
+        i -= 1
+        if name.byte(i) == '.' { return name[0..i].clone() }
+    }
+    name.clone()
+}
+
+priv fn g_append(mut index: Map<str, Vec<str>>, key: str, value: str) {
+    let items = index.remove(key) ?? []
+    items.push(value.clone())
+    index.insert(key.clone(), move items)
+}
+
+priv fn g_qualified(files: Map<str, GraphFile>, src: str, module: str) -> str {
+    let dir = g_parent(src)
+    let rust = src.ends_with(".rs")
+    let py = src.ends_with(".py")
+    let bases: Vec<str> = []
+    let suffixes: Vec<str> = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js", "/index.jsx"]
+    if rust {
+        suffixes = [".rs", "/mod.rs"]
+        let parts = module.split("::")
+        let local = dir.clone()
+        let stem = g_stem(src)
+        let start: u64 = 0
+        if module.starts_with("mod:") {
+            bases.push(std.path.join(dir, module[4..module.len()].clone()))
+        } else {
+            if parts[0] == "crate" {
+                let pos = src.find("/src/") ?? src.len()
+                local = if pos < src.len() { src[0..pos + 4].clone() } else if src.starts_with("src/") { "src" } else { "" }
+                start = 1
+            } else {
+                if stem != "mod" && stem != "lib" && stem != "main" { local = std.path.join(dir, stem) }
+                if parts[0] == "self" { start = 1 }
+                while start < parts.len() && parts[start] == "super" {
+                    local = g_parent(local)
+                    start += 1
+                }
+            }
+            bases.push(std.path.join(local, std.text.join(parts.slice(start, parts.len()), "/")))
+        }
+    } else {
+        if py { suffixes = [".py", "/__init__.py"] }
+        if py && module.starts_with(".") {
+            let local = dir.clone()
+            let i: u64 = 1
+            while i < module.len() && module.byte(i) == '.' { local = g_parent(local); i += 1 }
+            bases.push(std.path.join(local, module[i..module.len()].clone().replace(".", "/")))
+        } else if module.starts_with(".") {
+            bases.push(std.path.join(dir, module))
+        } else if module.starts_with("@/") {
+            bases.push("src/${module[2..module.len()]}")
+        } else {
+            let m = if py { module.replace(".", "/") } else { module.clone() }
+            bases.push(m.clone())
+            bases.push("src/$m")
+            bases.push(std.path.join(dir, m))
+        }
+    }
+    for b in bases {
+        let base = std.path.normalize(b)
+        while !base.is_empty() {
+            for suffix in suffixes {
+                let p = "$base$suffix"
+                if files.contains(p) { return p.clone() }
+            }
+            if !rust || !base.contains("/") || module.starts_with("mod:") { break }
+            base = g_parent(base)
+        }
+    }
+    ""
+}
+
+priv fn g_resolve(files: Map<str, GraphFile>, stems: Map<str, Vec<str>>, src: str, m: str, name: str) -> str {
+    if src.ends_with(".py") && !name.is_empty() && name != "*" {
+        let sep = if m.ends_with(".") { "" } else { "." }
+        let sub = g_qualified(files, src, "$m$sep$name")
+        if !sub.is_empty() { return sub.clone() }
+    }
+    let exact = g_qualified(files, src, m)
+    if !exact.is_empty() || m.starts_with(".") { return exact.clone() }
+    let dir = g_parent(src)
+    if m.starts_with("mod:") || m.starts_with("crate::") || m.starts_with("super::") || m.starts_with("@/") {
+        let parts = m.replace("mod:", "").replace("::", "/").split("/")
+        let i = parts.len()
+        while i > 0 {
+            i -= 1
+            if stems.get_view(std.text.ascii_lower_str(parts[i])) is .Some(paths) {
+                let best = ""
+                let score: u64 = 0
+                for p in paths.view_of() {
+                    let n: u64 = 0
+                    while n < p.len() && n < dir.len() && p.byte(n) == dir.byte(n) { n += 1 }
+                    if best.is_empty() || n > score { best = p.clone(); score = n }
+                }
+                return best.clone()
+            }
+        }
+    } else if m.contains(".") && !m.contains("/") {
+        let parts = m.split(".")
+        if stems.get_view(std.text.ascii_lower_str(parts[parts.len() - 1])) is .Some(paths) {
+            for p in paths.view_of() { if p.contains(m.replace(".", "/")) { return p.clone() } }
+        }
+        if stems.get_view("pkg:$m") is .Some(paths) {
+            if paths.len() == 1 { return paths[0].clone() }
+            for p in paths.view_of() { if g_parent(p) == dir { return p.clone() } }
+        }
+    } else if stems.get_view(std.text.ascii_lower_str(g_stem(m))) is .Some(paths) {
+        for p in paths.view_of() { if g_parent(p) == dir { return p.clone() } }
+    }
+    ""
+}
+
+priv fn g_follow(files: Map<str, GraphFile>, stems: Map<str, Vec<str>>, src: str, raw: str, mut visited: Set<str>, mut found: Set<str>) {
+    let imp = raw.clone()
+    if raw.starts_with("export:") {
+        let eq = raw.find("=") ?? raw.len()
+        if eq == raw.len() { return }
+        imp = raw[eq + 1..raw.len()].clone()
+    }
+    if !visited.insert("$src\n$imp") { return }
+    let parts = imp.split("#")
+    let name = parts.get(1) ?? ""
+    let target = g_resolve(files, stems, src, parts[0], name)
+    let .Some(node) = files.get_view(target) else { return }
+    let _ = found.insert(target.clone())
+    if name.is_empty() && imp.contains("::") {
+        let path = imp.split("::")
+        name = path[path.len() - 1].clone()
+    }
+    for entry in node.raw_imports {
+        if !entry.starts_with("export:") { continue }
+        let alias = entry.clone().split("=")
+        if alias.len() < 2 { continue }
+        if alias[0] == "export:*" && !name.is_empty() && name != "*" {
+            g_follow(files, stems, target, "${alias[1]}#$name", mut visited, mut found)
+        } else if name == "*" || alias[0] == "export:*" || alias[0] == "export:$name" {
+            g_follow(files, stems, target, alias[1], mut visited, mut found)
+        }
+    }
+}
+
+pub fn graph_resolve(move files: Map<str, GraphFile>) -> DependencyGraph {
+    let stems: Map<str, Vec<str>> = Map.new()
+    let paths: Vec<str> = []
+    for p in files.keys_view() { paths.push(p.clone()) }
+    paths.sort()
+    for p in paths {
+        let stem = g_stem(p)
+        g_append(mut stems, std.text.ascii_lower_str(stem), p)
+        if stem == "mod" || stem == "index" || stem == "__init__" {
+            let parent = std.path.file_name(g_parent(p)) ?? ""
+            g_append(mut stems, std.text.ascii_lower_str(parent), p)
+        }
+        if files.get_view(p) is .Some(f) {
+            if f.package_name is .Some(pkg) {
+                g_append(mut stems, "pkg:$pkg.$stem", p)
+                for sym in f.symbols {
+                    if sym.name != stem { g_append(mut stems, "pkg:$pkg.${sym.name}", p) }
+                }
+            }
+        }
+    }
+    let reverse: Map<str, Vec<str>> = Map.new()
+    for p in paths {
+        let visited: Set<str> = Set.new()
+        let found: Set<str> = Set.new()
+        if files.get_view(p) is .Some(f) {
+            for entry in f.raw_imports { g_follow(files, stems, p, entry, mut visited, mut found) }
+        }
+        let .Some(node) = files.remove(p) else { continue }
+        let deps: Vec<str> = []
+        for dep in found.items_view() {
+            if dep != p { deps.push(dep.clone()); g_append(mut reverse, dep, p) }
+        }
+        deps.sort()
+        node.depends_on = move deps
+        files.insert(p.clone(), move node)
+    }
+    DependencyGraph { files: move files, reverse: move reverse }
+}
+
+pub fn graph_impact(g: DependencyGraph, root: str) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let _ = seen.insert(root.clone())
+    let queue: Vec<str> = [root.clone()]
+    let i: u64 = 0
+    while i < queue.len() {
+        if g.reverse.get_view(queue[i]) is .Some(paths) {
+            for p in paths.view_of() { if seen.insert(p.clone()) { queue.push(p.clone()) } }
+        }
+        i += 1
+    }
+    let result = queue.slice(1, queue.len())
+    result.sort()
+    result
+}
+
+test "graph follows aliases through packages and terminates on cyclic exports" {
+    provide { TreeSitter } {
+        let files: Map<str, GraphFile> = Map.new()
+        let paths: Vec<str> = ["src/main.ts", "src/api/index.ts", "src/impl.ts", "src/cycle.ts", "src/main.py", "src/pkg/__init__.py", "src/pkg/impl.py", "src/pkg/child/client.py", "src/search.rs", "src/a/mod.rs", "src/a/impl.rs"]
+        let sources: Vec<str> = ["import { execute } from './api';", "export { run as execute } from '../impl'; export * from '../cycle';", "export function run() {}", "export * from './api';", "from pkg import execute", "from .impl import run as execute\n__all__ = ['execute']", "def run(): pass", "from .. import execute", "use crate::a::{run};", "pub use self::impl::run;", "pub fn run() {}"]
+        for i in 0..paths.len() {
+            let lang = if i < 4 { "typescript" } else if i < 8 { "python" } else { "rust" }
+            let .Some(f) = graph_extract(paths[i], lang, sources[i]) else { assert false; return }
+            files.insert(paths[i].clone(), move f)
+        }
+        let graph = graph_resolve(move files)
+        assert graph_impact(graph, "src/impl.ts").contains("src/main.ts")
+        assert graph_impact(graph, "src/pkg/impl.py").len() == 3
+        assert graph_impact(graph, "src/a/impl.rs").len() == 2
+    }
+}

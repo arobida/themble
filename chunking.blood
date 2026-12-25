@@ -1,0 +1,354 @@
+namespace themble
+
+const DESIRED_CHUNK_LENGTH_CHARS: u64 = 1500
+
+struct ChunkBoundary {
+    symbols: Vec<SymbolSpan>
+    scope: Option<str>
+    is_test: bool
+    start: u64
+    end: u64
+}
+
+fn chunking_empty(start: u64, end: u64, move scope: Option<str>, is_test: bool) -> ChunkBoundary {
+    ChunkBoundary { symbols: [], scope: scope, is_test: is_test, start: start, end: end }
+}
+
+// Rust's `str::trim` family is Unicode White_Space; Blood's `trim` is ASCII only.
+fn chunking_trim_start_at(s: str) -> u64 {
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if !std.text.is_whitespace(d.c) { break }
+        i += d.len
+    }
+    i
+}
+
+fn chunking_trim_end_at(s: str) -> u64 {
+    let end: u64 = s.len()
+    while end > 0 {
+        let i = end - 1
+        while !s.is_char_boundary(i) { i -= 1 }
+        if !std.text.is_whitespace(std.text.decode_char(s, i).c) { break }
+        end = i
+    }
+    end
+}
+
+fn chunking_is_blank(s: str) -> bool { chunking_trim_start_at(s) == s.len() }
+
+fn chunking_newlines(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.byte(i) == '\n' { n += 1 } }
+    n
+}
+
+fn chunking_remove_whitespace(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if !std.text.is_whitespace(d.c) { out.push(s[i..i + d.len]) }
+        i += d.len
+    }
+    out
+}
+
+fn chunking_kind(lang: u32, kind: u16) -> str needs { TreeSitter } {
+    let buf = Vec.filled<u8>(128, 0)
+    let n = TreeSitter.kind_name(lang, kind.to_u32(), mut buf)
+    std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])
+}
+
+fn chunking_field(tree: Tree, node: u64, name: str) -> Option<u64> needs { TreeSitter } {
+    let bytes = std.bytes.of_str(name)
+    let id = TreeSitter.field_id(tree.lang, bytes)
+    if id == 0 { return .None }
+    let i = node + 1
+    while i < tree.nodes[node].next.to_u64() {
+        if tree.nodes[i].field.to_u32() == id { return .Some(i) }
+        i = tree.nodes[i].next.to_u64()
+    }
+    .None
+}
+
+fn chunking_first_named_child(tree: Tree, node: u64) -> Option<u64> {
+    let i = node + 1
+    while i < tree.nodes[node].next.to_u64() {
+        if tree.nodes[i].flags & NAMED != 0 { return .Some(i) }
+        i = tree.nodes[i].next.to_u64()
+    }
+    .None
+}
+
+fn chunking_name_node(tree: Tree, node: u64) -> Option<u64> needs { TreeSitter } {
+    if chunking_field(tree, node, "name") is .Some(n) { return .Some(n) }
+    if chunking_field(tree, node, "type") is .Some(t) { return .Some(t) }
+    let .Some(c) = chunking_first_named_child(tree, node) else { return .None }
+    chunking_field(tree, c, "name")
+}
+
+fn chunking_is_definition(language: str, kind: str) -> bool {
+    match language {
+        "rust" => match kind {
+            "function_item" | "impl_item" | "struct_item" | "enum_item" | "trait_item" | "mod_item" | "const_item" | "static_item" | "type_item" | "macro_definition" | "attribute_item" => true,
+            _ => false,
+        },
+        "python" => match kind {
+            "function_definition" | "class_definition" | "decorated_definition" => true,
+            _ => false,
+        },
+        "javascript" => match kind {
+            "function_declaration" | "method_definition" | "method_signature" | "class_declaration" | "export_statement" | "lexical_declaration" | "variable_declaration" => true,
+            _ => false,
+        },
+        "typescript" => match kind {
+            "function_declaration" | "method_definition" | "method_signature" | "class_declaration" | "interface_declaration" | "type_alias_declaration" | "enum_declaration" | "export_statement" | "lexical_declaration" | "variable_declaration" => true,
+            _ => false,
+        },
+        "go" => match kind {
+            "function_declaration" | "method_declaration" | "type_declaration" => true,
+            _ => false,
+        },
+        "java" => match kind {
+            "class_declaration" | "method_declaration" | "interface_declaration" | "enum_declaration" | "constructor_declaration" | "record_declaration" => true,
+            _ => false,
+        },
+        "c" => match kind {
+            "function_definition" | "struct_specifier" | "enum_specifier" | "declaration" => true,
+            _ => false,
+        },
+        "cpp" => match kind {
+            "function_definition" | "class_specifier" | "struct_specifier" | "enum_specifier" | "declaration" | "namespace_definition" | "template_declaration" => true,
+            _ => false,
+        },
+        "kotlin" => match kind {
+            "class_declaration" | "object_declaration" | "function_declaration" | "property_declaration" | "type_alias" | "companion_object" | "secondary_constructor" => true,
+            _ => false,
+        },
+        "ruby" => match kind {
+            "method" | "singleton_method" | "class" | "module" | "singleton_class" | "assignment" => true,
+            _ => false,
+        },
+        "php" => match kind {
+            "function_definition" | "method_declaration" | "class_declaration" | "interface_declaration" | "trait_declaration" | "enum_declaration" | "namespace_definition" => true,
+            _ => false,
+        },
+        "swift" => match kind {
+            "function_declaration" | "method_definition" | "method_signature" | "class_declaration" | "protocol_declaration" | "extension_declaration" | "enum_declaration" | "struct_declaration" | "property_declaration" | "typealias_declaration" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn chunking_leading_doc(source: str, start: u64, end: u64) -> bool {
+    let comment: str = source[start..end].clone()
+    let trimmed: str = comment[0..chunking_trim_end_at(comment)].clone()
+    let text = std.text.ascii_lower_str(trimmed)
+    let line = start
+    while line > 0 && source.byte(line - 1) != '\n' { line -= 1 }
+    chunking_is_blank(source[line..start])
+        && !text.starts_with("//!")
+        && !text.starts_with("/*!")
+        && !text.starts_with("#!")
+        && !text.contains("copyright")
+        && !text.contains("license")
+        && !text.contains("@module")
+        && !text.contains("@file")
+        && !text.contains("@package")
+        && !text.contains("@preserve")
+}
+
+fn chunking_collect(tree: Tree, parent: u64, source: str, language: str, scope: Option<str>, inherited_test: bool, mut out: Vec<ChunkBoundary>) needs { TreeSitter } {
+    let attributes: Option<u64> = .None
+    let docs: Vec<ByteRange> = []
+    let last_end: u64 = tree.nodes[parent].start.to_u64()
+    let annotated = false
+    let next: u64 = parent + 1
+    while next < tree.nodes[parent].next.to_u64() {
+        let child = next
+        next = tree.nodes[child].next.to_u64()
+        if tree.nodes[child].flags & NAMED == 0 { continue }
+        let child_start = tree.nodes[child].start.to_u64()
+        let child_end = tree.nodes[child].end.to_u64()
+        let gap: view str = source[last_end..child_start]
+        if chunking_newlines(gap) > 1 || !chunking_is_blank(gap) { docs.clear() }
+        last_end = child_end
+        let kind = chunking_kind(tree.lang, tree.nodes[child].kind)
+        if kind.ends_with("comment") {
+            if chunking_leading_doc(source, child_start, child_end) {
+                // Some grammars consume the trailing newline of a doc comment.
+                last_end = child_start + chunking_trim_end_at(source[child_start..child_end])
+                docs.push(ByteRange { start: child_start, end: last_end })
+            } else {
+                docs.clear()
+            }
+            continue
+        }
+        if kind == "attribute_item" || kind == "decorator" {
+            if attributes.is_none() { attributes = .Some(child_start) }
+            let attr = chunking_remove_whitespace(source[child_start..child_end])
+            if attr == "#[cfg(test)]" || attr == "#[test]" || attr.ends_with("::test]") { annotated = true }
+            continue
+        }
+        let attached = std.mem.take(mut docs)
+        let start: u64 = child_start
+        let have = false
+        if attributes is .Some(a) {
+            start = a
+            have = true
+        }
+        if attached.len() > 0 && (!have || attached[0].start < start) { start = attached[0].start }
+        attributes = .None
+        let is_test = annotated || inherited_test
+        annotated = false
+        if !chunking_is_definition(language, kind) { continue }
+        let node = child
+        if kind == "export_statement" {
+            node = chunking_field(tree, child, "declaration") ?? child
+        } else if kind == "decorated_definition" {
+            node = chunking_field(tree, child, "definition") ?? child
+        }
+        let node_kind = chunking_kind(tree.lang, tree.nodes[node].kind)
+        let node_start = tree.nodes[node].start.to_u64()
+        let node_end = tree.nodes[node].end.to_u64()
+        if node_kind == "mod_item" {
+            if chunking_field(tree, node, "name") is .Some(n) {
+                if source[tree.nodes[n].start.to_u64()..tree.nodes[n].end.to_u64()] == "tests" { is_test = true }
+            }
+        }
+        if language == "java" && source[child_start..child_end].starts_with("@Test") { is_test = true }
+        let name: Option<str> = .None
+        if chunking_name_node(tree, node) is .Some(n) {
+            name = .Some(source[tree.nodes[n].start.to_u64()..tree.nodes[n].end.to_u64()].clone())
+        }
+        let symbols: Vec<SymbolSpan> = []
+        symbols.push(SymbolSpan { start: start, declaration: node_start, end: child_end, name: move name, docs: move attached })
+        out.push(ChunkBoundary { symbols: move symbols, scope: scope.clone(), is_test: is_test, start: start, end: 0 })
+        if node_kind == "impl_item" || node_kind == "mod_item" || node_kind == "class_definition" || node_kind == "class_declaration" || node_kind == "interface_declaration" {
+            if chunking_field(tree, node, "body") is .Some(body) {
+                let header: view str = source[node_start..tree.nodes[body].start.to_u64()]
+                let from = chunking_trim_start_at(header)
+                let rest: view str = header[from..]
+                let inner: Option<str> = .Some(rest[0..chunking_trim_end_at(rest)].clone())
+                let children: Vec<ChunkBoundary> = []
+                chunking_collect(tree, body, source, language, inner, is_test, mut children)
+                let split = node_end - node_start > DESIRED_CHUNK_LENGTH_CHARS
+                for b in children { if b.is_test != is_test { split = true } }
+                if split {
+                    out.append_move(move children)
+                } else {
+                    let owner = out.len() - 1
+                    for c in mut children {
+                        let moved = std.mem.take(mut c.symbols)
+                        out[owner].symbols.append_move(move moved)
+                    }
+                }
+            }
+        }
+        // Restore the enclosing context before trailing statements. Whitespace
+        // alone can stay with the preceding member, without an empty chunk.
+        if out.len() > 0 {
+            let last = out.len() - 1
+            if out[last].scope != scope || out[last].is_test != inherited_test {
+                out.push(chunking_empty(child_end, 0, scope.clone(), inherited_test))
+            }
+        }
+    }
+}
+
+fn chunking_tree_sitter(source: str, file_path: str, language: str) -> Option<Vec<ChunkBoundary>> needs { TreeSitter } {
+    let lower = std.text.ascii_lower_str(file_path)
+    let tsx = lower.ends_with(".tsx") && lower.len() > 4 && lower.byte(lower.len() - 5) != '/'
+    let .Some(lang) = grammar_for(if tsx { "x.tsx" } else { "x" }, language) else { return .None }
+    let bytes = std.bytes.of_str(source)
+    let tree = parse(lang, move bytes, [])
+    if tree.nodes.len() == 0 { return .None }
+    let boundaries: Vec<ChunkBoundary> = []
+    chunking_collect(tree, 0, source, language, .None, false, mut boundaries)
+    if boundaries.len() == 0 { return .None }
+    if boundaries[0].is_test && !chunking_is_blank(source[0..boundaries[0].start]) {
+        boundaries.insert(0, chunking_empty(0, 0, .None, false)) ?? ()
+    } else {
+        boundaries[0].start = 0
+    }
+    let end = source.len()
+    let i = boundaries.len()
+    while i > 0 {
+        i -= 1
+        boundaries[i].end = end
+        end = boundaries[i].start
+    }
+    let kept: Vec<ChunkBoundary> = []
+    for j in 0..boundaries.len() {
+        let b = std.mem.replace(mut boundaries[j], chunking_empty(0, 0, .None, false))
+        if b.symbols.len() == 0 && chunking_is_blank(source[b.start..b.end]) && kept.len() > 0 {
+            let prev = kept.len() - 1
+            kept[prev].end = b.end
+            continue
+        }
+        kept.push(move b)
+    }
+    .Some(chunking_merge(move kept))
+}
+
+fn chunking_merge(move chunks: Vec<ChunkBoundary>) -> Vec<ChunkBoundary> {
+    let merged: Vec<ChunkBoundary> = []
+    for j in 0..chunks.len() {
+        let chunk = std.mem.replace(mut chunks[j], chunking_empty(0, 0, .None, false))
+        if merged.len() > 0 {
+            let p = merged.len() - 1
+            // Keep split members independently reusable after edits to their siblings.
+            if merged[p].scope.is_none() && chunk.scope.is_none() && merged[p].is_test == chunk.is_test && chunk.end - merged[p].start <= DESIRED_CHUNK_LENGTH_CHARS {
+                merged[p].end = chunk.end
+                let moved = std.mem.take(mut chunk.symbols)
+                merged[p].symbols.append_move(move moved)
+                continue
+            }
+        }
+        merged.push(move chunk)
+    }
+    merged
+}
+
+fn chunking_lines(source: str) -> Vec<ChunkBoundary> {
+    let lines: Vec<ChunkBoundary> = []
+    let start: u64 = 0
+    for i in 0..source.len() {
+        if source.byte(i) == '\n' || i + 1 == source.len() {
+            lines.push(chunking_empty(start, i + 1, .None, false))
+            start = i + 1
+        }
+    }
+    chunking_merge(move lines)
+}
+
+pub fn chunk_source(source: str, file_path: str, language: Option<str>) -> Vec<Chunk> needs { TreeSitter } {
+    if chunking_is_blank(source) { return [] }
+    let found: Option<Vec<ChunkBoundary>> = .None
+    if language is .Some(lang) { found = chunking_tree_sitter(source, file_path, lang) }
+    let boundaries: Vec<ChunkBoundary> = match move found {
+        .Some(b) => b,
+        .None => chunking_lines(source),
+    }
+    let line: u64 = 1
+    let chunks: Vec<Chunk> = []
+    for b in mut boundaries {
+        let text: view str = source[b.start..b.end]
+        let start_line = line
+        line += chunking_newlines(text)
+        chunks.push(Chunk {
+            symbols: std.mem.take(mut b.symbols),
+            content: text.to_owned(),
+            file_path: file_path.clone(),
+            start_line: start_line,
+            end_line: line - (if text.ends_with("\n") { 1 } else { 0 }),
+            language: language.clone(),
+            scope: std.mem.take(mut b.scope),
+            is_test: b.is_test,
+        })
+    }
+    chunks
+}

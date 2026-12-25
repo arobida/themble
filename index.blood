@@ -1,0 +1,375 @@
+namespace themble
+
+pub struct CodeIndex {
+    pub chunks: Vec<Chunk>
+    pub dense: Vec<Vec<f32>>
+    pub sparse: Vec<SparseRow>
+    pub graph: Option<DependencyGraph> = .None
+}
+
+priv fn index_source(path: str) -> Option<str> needs { std.sys.Fs } {
+    for _ in 0..3 {
+        let before = std.sys.Fs.stat(path) ?? return .None
+        if before.len > 1000000 || !(before.kind is .File) { return .None }
+        let source = std.sys.Fs.read_text(path) ?? return .None
+        let after = std.sys.Fs.stat(path) ?? return .None
+        if source.len() == before.len && after.len == before.len && after.modified.ns == before.modified.ns {
+            return .Some(source)
+        }
+    }
+    .None
+}
+
+priv fn index_sparse_text(content: str, path: str) -> str {
+    let name = std.path.file_name(path) ?? path.clone()
+    let stem = try { std.path.with_extension(name, "")? } catch { NotFound => name }
+    let parts = path.split("/")
+    let dirs: Vec<str> = []
+    let first = if parts.len() > 4 { parts.len() - 4 } else { 0 }
+    for i in first..parts.len() - 1 {
+        if parts[i] != "." && !parts[i].is_empty() { dirs.push(parts[i].clone()) }
+    }
+    "$content $stem $stem ${std.text.join(dirs, " ")}"
+}
+
+pub fn scan_chunks(root: str) -> Vec<Chunk> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, TreeSitter } {
+    let chunks: Vec<Chunk> = []
+    let cache = IndexCache.open(root, "parse")
+    let include_text = std.sys.Env.var_non_empty("THEMBLE_INCLUDE_TEXT_FILES").is_some()
+    for path in walk_files_with_text(root, include_text) {
+        let .Some(source) = index_source(std.path.join(root, path)) else { continue }
+        let lang = language_for_path(path)
+        let key = index_hash("$path\0$source")
+        if cache.rows.get_view(key) is .Some(data) {
+            if index_unpack(data.view_range(0, data.len()), source, path, lang) is .Some(parts) {
+                chunks.append_move(move parts)
+                cache.keep(key)
+                continue
+            }
+        }
+        let parts = chunk_source(source, path, lang)
+        cache.add(key, index_pack(parts))
+        chunks.append_move(move parts)
+    }
+    cache.save()
+    chunks
+}
+
+pub fn scan_graph(root: str, chunks: [Chunk]) -> DependencyGraph needs { std.sys.Fs, std.sys.Env, TreeSitter } {
+    let cache = IndexCache.open(root, "graph")
+    let files: Map<str, GraphFile> = Map.new()
+    let seen: Set<str> = Set.new()
+    for c in chunks {
+        let p = c.file_path
+        if !seen.insert(p.clone()) { continue }
+        let .Some(lang) = c.language else { continue }
+        if grammar_for(p, lang).is_none() { continue }
+        let .Some(source) = index_source(std.path.join(root, p)) else { continue }
+        let key = index_hash("$p\0$source")
+        if cache.rows.get_view(key) is .Some(data) {
+            let decoded: Option<GraphFile> = try std.json.decode_bytes<GraphFile>(data.view_range(0, data.len()))
+            if decoded is .Some(f) {
+                cache.keep(key)
+                files.insert(p.clone(), move f)
+                continue
+            }
+        }
+        if graph_extract(p, lang, source) is .Some(f) {
+            cache.add(key, std.bytes.of_str(std.json.encode(f)))
+            files.insert(p.clone(), move f)
+        }
+    }
+    cache.save()
+    graph_resolve(move files)
+}
+
+pub fn build_index(root: str, dense: bool, sparse: bool) -> Option<CodeIndex> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, TreeSitter } {
+    let chunks = scan_chunks(root)
+    if chunks.is_empty() {
+        std.sys.Stdio.eprintln("No supported files found")
+        return .None
+    }
+    let vectors: Vec<Vec<f32>> = []
+    let docs: Vec<SparseRow> = []
+    if dense {
+        let .Some(enc) = load_encoder("dense") else { return .None }
+        let cache = IndexCache.open(root, index_model_key(false))
+        for c in chunks {
+            let key = index_hash(c.content)
+            if cache.row(key, false) is .Some(row) {
+                vectors.push(row.values)
+            } else {
+                let v = dense_row(enc, c.content)
+                cache.add(key, index_vector([], v))
+                vectors.push(move v)
+            }
+        }
+        cache.save()
+    }
+    if sparse {
+        let .Some(enc) = load_encoder("doc") else { return .None }
+        let cache = IndexCache.open(root, index_model_key(true))
+        for c in chunks {
+            let text = index_sparse_text(c.content, c.file_path)
+            let key = index_hash(text)
+            if cache.row(key, true) is .Some(row) {
+                docs.push(move row)
+            } else {
+                let row = sparse_row(enc, text)
+                cache.add(key, index_vector(row.indices, row.values))
+                docs.push(move row)
+            }
+        }
+        cache.save()
+    }
+    let graph: Option<DependencyGraph> = if dense && sparse { .Some(scan_graph(root, chunks)) } else { .None }
+    .Some(CodeIndex { chunks, dense: vectors, sparse: docs, graph })
+}
+
+test "sparse input doubles stem and keeps three nearest directories" {
+    assert index_sparse_text("x", "a/b/c/d/mod.rs") == "x mod mod b c d"
+    assert index_sparse_text("x", "Dockerfile") == "x Dockerfile Dockerfile "
+}
+
+test "structural index refreshes edits, skips invalid UTF-8 and leaves channels empty" {
+    provide { std.sys.Host, TreeSitter } {
+        let temp = std.r#test.TempDir.with_prefix("index")?
+        defer temp.close_quiet()
+        let root = temp.join("src")?
+        std.sys.Fs.make_dir_all(root)?
+        let env = std.sys.EnvPatch.new().set("THEMBLE_CACHE_DIR", temp.path())?
+        provide { std.sys.Env.Overlay(move env) } {
+            std.sys.Fs.write("$root/bad.rs", [255])?
+            for name in ["first", "first", "second"] {
+                std.sys.write_text("$root/lib.rs", "fn $name() {}\n")?
+                let .Some(idx) = build_index(root, false, false) else { assert false; return }
+                assert idx.chunks.len() == 1 && idx.chunks[0].content.contains(name)
+                assert idx.dense.is_empty() && idx.sparse.is_empty()
+            }
+            assert std.sys.Fs.list(temp.join("index")?)?.len() == 1
+        }
+    }
+}
+
+// Independent snapshots let a structural scan run without opening either model.
+priv struct IndexCache {
+    path: str
+    rows: Map<str, Vec<u8>>
+    live: Map<str, bool>
+    dirty: bool
+}
+
+priv fn index_hash(text: str) -> str {
+    std.enc.hex_str(std.hash.blake3(std.bytes.of_str(text)))
+}
+
+priv fn index_model_key(sparse: bool) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let model = if sparse { std.sys.Env.var_non_empty("THEMBLE_SPARSE_MODEL_PATH") ?? "minishlab/shimmer" }
+        else { std.sys.Env.var_non_empty("THEMBLE_MODEL_PATH") ?? "minishlab/blink-code-16M-int8" }
+    let files = m2v_bd.resolve_model_files(model) ?? return ""
+    let key = "$sparse"
+    for path in [files.model, files.tokenizer, files.config] {
+        let real = std.sys.Fs.resolve(path) ?? return ""
+        let st = std.sys.Fs.stat(real) ?? return ""
+        key.push(":$real:${st.inode}:${st.len}:${st.modified.ns}:${st.changed.ns}")
+    }
+    key
+}
+
+priv fn index_cache_path(root: str, channel: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if channel.is_empty() { return "" }
+    let base = match std.sys.Env.var_non_empty("THEMBLE_CACHE_DIR") {
+        .Some(dir) => dir,
+        .None => {
+            let .Some(home) = std.sys.Env.var_non_empty("HOME") else { return "" }
+            "$home/.cache/themble"
+        }
+    }
+    let repo = std.sys.Fs.resolve(root) ?? return ""
+    let dir = std.path.normalize("$base/index")
+    if std.path.is_under_in(.Posix, dir, repo) { return "" }
+    std.sys.Fs.make_dir_all(dir) ?? return ""
+    let real = std.sys.Fs.resolve(dir) ?? return ""
+    if std.path.is_under_in(.Posix, real, repo) { return "" }
+    "$real/blood-1-${index_hash(repo)}-${index_hash(channel)}"
+}
+
+priv fn IndexCache.open(root: str, channel: str) -> IndexCache needs { std.sys.Fs, std.sys.Env } {
+    let path = index_cache_path(root, channel)
+    let cache = IndexCache { path, rows: Map.new(), live: Map.new(), dirty: false }
+    if !cache.path.is_empty() {
+        let data = std.sys.Fs.read(cache.path) ?? return cache
+        cache.restore(data)
+    }
+    cache
+}
+
+priv fn IndexCache.restore(mut cache: IndexCache, data: Vec<u8>) {
+    if data.len() < 32 || std.enc.hex_str(data[0..32]) != std.enc.hex_str(std.hash.blake3(data[32..data.len()])) { return }
+    let r = std.bytes.Reader.new(data[32..data.len()])
+    while !r.is_empty() {
+        let .Some(raw) = r.take(64) else { return }
+        let key = std.text.from_utf8_slice(raw) ?? return
+        let .Some(n) = r.u64_le() else { return }
+        if n > r.remaining() { return }
+        let start = 32 + r.pos()
+        let _ = cache.rows.put(key, data.slice(start, start + n))
+        let _ = r.skip(n)
+    }
+}
+
+priv fn IndexCache.keep(mut cache: IndexCache, key: str) {
+    let _ = cache.live.put(key.clone(), true)
+}
+
+priv fn IndexCache.add(mut cache: IndexCache, key: str, move data: Vec<u8>) {
+    cache.keep(key)
+    let _ = cache.rows.put(key.clone(), move data)
+    cache.dirty = true
+}
+
+priv fn IndexCache.save(cache: IndexCache) needs { std.sys.Fs } {
+    if cache.path.is_empty() || (!cache.dirty && cache.live.len() == cache.rows.len()) { return }
+    let body = std.bytes.Bytes.new()
+    for key in cache.live.keys_view() {
+        if cache.rows.get_view(key) is .Some(row) {
+            body.push_str(key)
+            body.push_u64_le(row.len())
+            body.push_bytes(row.view_range(0, row.len()))
+        }
+    }
+    let data = std.bytes.Bytes.new()
+    data.push_bytes(std.hash.blake3(body))
+    data.push_bytes(body)
+    std.sys.Fs.write_atomic(cache.path, data) ?? ()
+}
+
+priv fn index_vector(indices: [u32], values: [f32]) -> Vec<u8> {
+    let data = std.bytes.Bytes.new()
+    for i in indices { data.push_u32_le(i) }
+    for v in values { data.push_u32_le(std.f32.to_bits(v)) }
+    std.bytes.Bytes.into_vec(move data)
+}
+
+priv fn IndexCache.row(mut cache: IndexCache, key: str, sparse: bool) -> Option<SparseRow> {
+    let .Some(data) = cache.rows.get_view(key) else { return .None }
+    let bytes = data.view_range(0, data.len())
+    let stride: u64 = if sparse { 8 } else { 4 }
+    if data.len() % stride != 0 { return .None }
+    let n = data.len() / stride
+    let row = SparseRow { indices: [], values: [] }
+    for i in 0..n {
+        if sparse { row.indices.push(std.bytes.load_u32_le(bytes, i * 4)) }
+        let v = std.f32.from_bits(std.bytes.load_u32_le(bytes, data.len() - (n - i) * 4))
+        if !std.f32.is_finite(v) { return .None }
+        row.values.push(v)
+    }
+    cache.keep(key)
+    .Some(row)
+}
+
+priv fn index_label(mut data: std.bytes.Bytes, label: Option<str>) {
+    if label is .Some(s) {
+        data.push_u64_le(s.len() + 1)
+        data.push_str(s)
+    } else { data.push_u64_le(0) }
+}
+
+priv fn index_read_label(mut r: std.bytes.Reader) -> Option<Option<str>> {
+    let .Some(n) = r.u64_le() else { return .None }
+    if n == 0 { return .Some(.None) }
+    let .Some(raw) = r.take(n - 1) else { return .None }
+    let text = std.text.from_utf8_slice(raw) ?? return .None
+    .Some(.Some(text))
+}
+
+// Persist offsets and labels only. Reconstruct content from the current UTF-8 source.
+priv fn index_pack(parts: Vec<Chunk>) -> Vec<u8> {
+    let data = std.bytes.Bytes.new()
+    for c in parts {
+        data.push_u64_le(c.content.len())
+        index_label(mut data, c.scope)
+        data.push_byte(if c.is_test { 1 } else { 0 })
+        data.push_u64_le(c.symbols.len())
+        for s in c.symbols {
+            data.push_u64_le(s.start)
+            data.push_u64_le(s.declaration)
+            data.push_u64_le(s.end)
+            index_label(mut data, s.name)
+            data.push_u64_le(s.docs.len())
+            for d in s.docs { data.push_u64_le(d.start); data.push_u64_le(d.end) }
+        }
+    }
+    data.into_vec()
+}
+
+priv fn index_unpack(data: [u8], source: str, path: str, lang: Option<str>) -> Option<Vec<Chunk>> {
+    let r = std.bytes.Reader.new(data)
+    let parts: Vec<Chunk> = []
+    let offset: u64 = 0
+    let line: u64 = 1
+    while !r.is_empty() {
+        let .Some(n) = r.u64_le() else { return .None }
+        if n == 0 || n > source.len() - offset || !source.is_char_boundary(offset + n) { return .None }
+        let .Some(scope) = index_read_label(mut r) else { return .None }
+        let .Some(is_test) = r.bool() else { return .None }
+        let .Some(count) = r.u64_le() else { return .None }
+        let symbols: Vec<SymbolSpan> = []
+        for _ in 0..count {
+            let .Some(start) = r.u64_le() else { return .None }
+            let .Some(declaration) = r.u64_le() else { return .None }
+            let .Some(end) = r.u64_le() else { return .None }
+            if start < offset || start >= offset + n || start > declaration || declaration >= end || end > source.len() || !source.is_char_boundary(start) || !source.is_char_boundary(declaration) || !source.is_char_boundary(end) { return .None }
+            let .Some(name) = index_read_label(mut r) else { return .None }
+            let .Some(num) = r.u64_le() else { return .None }
+            let docs: Vec<ByteRange> = []
+            for _ in 0..num {
+                let .Some(a) = r.u64_le() else { return .None }
+                let .Some(b) = r.u64_le() else { return .None }
+                if a < start || a >= b || b > declaration || !source.is_char_boundary(a) || !source.is_char_boundary(b) { return .None }
+                docs.push(ByteRange { start: a, end: b })
+            }
+            symbols.push(SymbolSpan { start, declaration, end, name, docs })
+        }
+        let content = source[offset..offset + n].clone()
+        let start_line = line
+        line += std.text.count(content, "\n")
+        let end_line = line - (if content.ends_with("\n") { 1 } else { 0 })
+        parts.push(Chunk { symbols, content, file_path: path.clone(), language: lang.clone(), start_line, end_line, scope, is_test })
+        offset += n
+    }
+    if offset != source.len() && !source.trim().is_empty() { return .None }
+    .Some(parts)
+}
+
+test "index metadata round trip validates UTF-8 and preserves symbol docs" {
+    let source = "// é\nfn f() {}\n"
+    let sym = SymbolSpan { start: 0, declaration: 6, end: 15, name: .Some("f"), docs: [ByteRange { start: 0, end: 5 }] }
+    let data = index_pack([Chunk { symbols: [sym], content: source.clone(), file_path: "x.rs", language: .Some("rust"), start_line: 1, end_line: 2, scope: .Some("C"), is_test: true }])
+    let .Some(parts) = index_unpack(data, source, "x.rs", .Some("rust")) else { assert false; return }
+    assert parts[0].content == source && parts[0].is_test && parts[0].end_line == 2
+    assert parts[0].symbols[0].docs[0].end == 5 && parts[0].scope == .Some("C")
+    assert index_unpack(data, "// é", "x.rs", .None).is_none()
+    assert index_unpack(data[0..data.len() - 1], source, "x.rs", .None).is_none()
+}
+
+test "index snapshot restores only live rows and ignores corruption" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("index")?
+        defer temp.close_quiet()
+        let cache = IndexCache { path: "${temp.path()}/rows", rows: Map.new(), live: Map.new(), dirty: false }
+        let key = index_hash("doc")
+        cache.add(key, index_vector([42], [0.25]))
+        cache.save()
+        let bytes = std.sys.Fs.read(cache.path)?
+        cache.rows.clear()
+        cache.restore(bytes)
+        let .Some(row) = cache.row(key, true) else { assert false; return }
+        assert row.indices[0] == 42 && row.values[0] == 0.25
+        cache.rows.clear()
+        bytes.push(1)
+        cache.restore(bytes)
+        assert cache.rows.is_empty()
+
+    }
+}

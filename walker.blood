@@ -1,0 +1,84 @@
+namespace themble
+
+pub fn language_for_path(path: str) -> Option<str> {
+    match std.text.ascii_lower_str(std.path.extension(path) ?? "") {
+        "py" => .Some("python"),
+        "js" | "jsx" => .Some("javascript"),
+        "ts" | "tsx" => .Some("typescript"),
+        "go" => .Some("go"),
+        "rs" => .Some("rust"),
+        "java" => .Some("java"),
+        "kt" | "kts" => .Some("kotlin"),
+        "rb" => .Some("ruby"),
+        "php" => .Some("php"),
+        "c" | "h" => .Some("c"),
+        "cpp" | "hpp" => .Some("cpp"),
+        "cs" => .Some("csharp"),
+        "swift" => .Some("swift"),
+        "scala" | "sbt" => .Some("scala"),
+        "ex" | "exs" => .Some("elixir"),
+        "dart" => .Some("dart"),
+        "lua" => .Some("lua"),
+        "sql" => .Some("sql"),
+        "sh" | "bash" => .Some("bash"),
+        "zig" => .Some("zig"),
+        "blood" => .Some("blood"),
+        "hs" => .Some("haskell"),
+        "md" => .Some("markdown"),
+        "yaml" | "yml" => .Some("yaml"),
+        "toml" => .Some("toml"),
+        "json" => .Some("json"),
+        "html" | "htm" => .Some("html"),
+        "vue" => .Some("vue"),
+        "svelte" => .Some("svelte"),
+        "css" | "less" => .Some("css"),
+        "scss" | "sass" => .Some("scss"),
+        _ => .None,
+    }
+}
+
+pub fn is_likely_minified(path: str) -> bool {
+    let name = std.text.ascii_lower_str(std.path.file_name(path) ?? "")
+    for pat in [".min.js", ".min.mjs", ".min.css", ".bundle.js", ".bundle.css", "-min.js", "-min.css", ".prod.js"] {
+        if name.contains(pat) { return true }
+    }
+    false
+}
+
+pub fn walk_selected(root: str, include_text: bool, langs: Vec<str>) -> Option<Vec<str>> needs { std.sys.Fs, std.sys.Stdio } {
+    let opts = walk.Options.new([root.clone()])
+    opts.hidden = true
+    opts.gitignore = .RepoOnly
+    opts.ignore = walk.IgnoreOptions { no_ignore_global: true, no_ignore_exclude: true, no_ignore_parent: true }
+    for dir in [".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".cache", ".themble", ".next", "dist", "build", ".eggs"] {
+        opts.excludes.push(walk.Glob.parse(dir))
+    }
+    let w = walk.Walk.new(opts)
+    let paths: Vec<str> = []
+    while w.next() is .Some(e) {
+        if e.kind != .File { continue }
+        let .Some(lang) = language_for_path(e.name) else { continue }
+        if !include_text && (lang == "markdown" || lang == "yaml" || lang == "toml" || lang == "json") { continue }
+        if langs.len() > 0 && !langs.contains(lang) { continue }
+        if !is_likely_minified(e.name) { paths.push(e.rel) }
+    }
+    for err in w.all_errors() { std.sys.Stdio.eprintln(err); return .None }
+    .Some(paths)
+}
+
+pub fn walk_files_with_text(root: str, include_text: bool) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio } {
+    if walk_selected(root, include_text, []) is .Some(paths) { return paths }
+    []
+}
+
+pub fn walk_files(root: str) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio } {
+    walk_files_with_text(root, false)
+}
+
+test "walker extensions and bundled assets" {
+    assert language_for_path("foo/A.TSX") == .Some("typescript")
+    assert language_for_path("foo.md") == .Some("markdown")
+    assert language_for_path("a.txt") == .None
+    assert is_likely_minified("A.BUNDLE.JS")
+    assert !is_likely_minified("a.min.js/source.js")
+}

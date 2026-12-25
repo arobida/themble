@@ -1,0 +1,78 @@
+namespace themble
+
+pub fn text_is_stopword(word: str) -> bool {
+    " a an and are as at be by do does for from has have how if in is it not of on or the to was what when where which who why with ".contains(" ${word} ")
+}
+
+pub fn text_split_identifier(token: str) -> Vec<str> {
+    let out: Vec<str> = [token.lower()]
+    if token.contains("_") {
+        let parts: Vec<str> = []
+        for p in token.split("_") {
+            if !p.is_empty() { parts.push(p.lower()) }
+        }
+        if parts.len() >= 2 { for p in parts { out.push(p.clone()) } }
+        return out
+    }
+    let start: u64 = 0
+    let i: u64 = 0
+    let upper = false
+    let lower = false
+    let digit = false
+    let alpha = false
+    while i < token.len() {
+        let d = token.decode_char(i)
+        let next = i + d.len
+        let up = std.text.lower_char(d.c) != d.c
+        let num = std.text.is_ascii_digit(token.byte(i))
+        let letter = std.text.is_alphabetic(d.c)
+        let acronym = false
+        if upper && up && next < token.len() {
+            let c = token.decode_char(next).c
+            acronym = std.text.upper_char(c) != c
+        }
+        if (lower && up) || acronym || (alpha && num) || (digit && letter) {
+            out.push(token[start..i].lower())
+            start = i
+        }
+        upper = up
+        lower = std.text.upper_char(d.c) != d.c
+        digit = num
+        alpha = letter
+        i = next
+    }
+    if start > 0 { out.push(token[start..token.len()].lower()) }
+    out
+}
+
+pub fn text_tokenize(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let start = i
+        while i < s.len() {
+            let d = s.decode_char(i)
+            if s.byte(i) != 95 && !std.text.is_alphabetic(d.c) &&
+                (i == start || !std.text.is_alphanumeric(d.c)) { break }
+            i += d.len
+        }
+        if start < i {
+            for part in text_split_identifier(s[start..i]) { out.push(part.clone()) }
+        }
+        if i < s.len() { i += s.decode_char(i).len }
+    }
+    out
+}
+
+pub fn text_query_keywords(query: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in text_tokenize(query) {
+        if t.len() >= 2 && !text_is_stopword(t) && !out.contains(t) { out.push(t.clone()) }
+    }
+    out
+}
+
+test "text keywords retain identifiers and ordered unique parts" {
+    let words = text_query_keywords("How do HTTPServer42 and server_id work? 12 café🔥東京")
+    assert std.text.join(words, " ") == "httpserver42 http server 42 server_id id work café 東京"
+}

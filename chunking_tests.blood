@@ -1,0 +1,332 @@
+namespace themble
+
+test "chunking TSX and plain TypeScript" {
+    provide { TreeSitter } {
+        for (path, expr) in [("card.TSX", "<div>Hello</div>"), ("card.ts", "<string>value")] {
+            let padding = std.text.repeat("x", DESIRED_CHUNK_LENGTH_CHARS)
+            let source = "export function Card(value: unknown) { /*$padding*/ return $expr; }\nexport function Footer() {}\n"
+            let tree = parse(grammar_for(path, "typescript") ?? 99, std.bytes.of_str(source), [])
+            assert tree.nodes[0].flags & HAS_ERROR == 0
+            let chunks = chunk_source(source, path, .Some("typescript"))
+            for c in chunks { assert c.language == .Some("typescript") }
+            assert chunks.len() == 2
+            assert chunks[1].content.starts_with("export function Footer")
+        }
+    }
+}
+
+test "chunking Rust large" {
+    provide { TreeSitter } {
+        let body = std.text.repeat("    let x = 1;\n", 100)
+        let source = "fn foo() {\n$body}\n\nfn bar() {\n$body}\n\nfn baz() {\n$body}\n"
+        assert chunk_source(source, "test.rs", .Some("rust")).len() >= 2
+    }
+}
+
+test "chunking Python" {
+    provide { TreeSitter } {
+        let body = std.text.repeat("    x = 1\n", 100)
+        let source = "import os\n\nclass MyClass:\n$body\ndef standalone():\n$body\n"
+        let chunks = chunk_source(source, "test.py", .Some("python"))
+        assert chunks.len() >= 2
+        let text = chunk_join(chunks)
+        assert text.contains("class MyClass")
+        assert text.contains("def standalone")
+    }
+}
+
+test "chunking unknown language" {
+    provide { TreeSitter } {
+        assert chunk_source("line1\nline2\nline3\n", "test.xyz", .None).len() > 0
+    }
+}
+
+test "chunking Kotlin definition boundaries" {
+    provide { TreeSitter } {
+        let body = std.text.repeat("    val x = 1\n", 80)
+        let source = "class A {\n$body}\n\nclass B {\n$body}\n\nclass C {\n$body}\n"
+        let chunks = chunk_source(source, "Big.kt", .Some("kotlin"))
+        assert chunks.len() >= 3
+        assert chunks[0].content.contains("class A")
+        assert !chunks[0].content.contains("class B")
+        assert chunks[1].content.trim_start().starts_with("class B")
+    }
+}
+
+test "chunking scoped test helpers and standalone attributes" {
+    provide { TreeSitter } {
+        let pad = std.text.repeat("α", 1600)
+        let source = "fn prod() {}\n#[cfg(test)]\nmod helpers {\nfn helper() { /* $pad */ }\n}\n#[test]\nfn check() {}\nfn live() {}\n"
+        let chunks = chunk_source(source, "lib.rs", .Some("rust"))
+        assert chunk_join(chunks) == source
+        let helper = false
+        let check = false
+        for c in chunks {
+            if c.content.contains("fn helper") {
+                helper = true
+                assert c.scope == .Some("mod helpers")
+                assert c.is_test && c.start_line == 4
+            }
+            if c.content.contains("fn check") && c.is_test { check = true }
+        }
+        assert helper && check
+        assert !chunks[0].is_test && !chunks[chunks.len()-1].is_test
+    }
+}
+
+test "chunking leading docs survive splits and merges" {
+    provide { TreeSitter } {
+        for (lang, path, first, docs, second) in [
+            ("rust", "lib.rs", "fn a() {} // inline", "/// β", "#[inline]\nfn b() {}"),
+            ("javascript", "lib.js", "function a() {} // inline", "/** β */", "export function b() {}"),
+            ("python", "lib.py", "def a(): pass # inline", "# β", "@wrap\ndef b(): pass"),
+        ] {
+            for i in 0..2 {
+                let pad = std.text.repeat("x", i * 1600)
+                let source = "$first$pad\n$docs\n$second\n"
+                let chunks = chunk_source(source, path, .Some(lang.clone()))
+                assert chunks.len() == i + 1
+                let count: u64 = 0
+                for c in chunks {
+                    for b in c.symbols {
+                        count += 1
+                        if count == 2 {
+                            assert b.name == .Some("b")
+                            assert source[b.start..b.end] == "$docs\n$second"
+                            assert b.docs.len() == 1
+                            assert source[b.docs[0].start..b.docs[0].end] == docs
+                        }
+                    }
+                }
+                assert count == 2
+                assert chunk_join(chunks) == source
+                if i > 0 { assert chunks[1].content.starts_with(docs) }
+            }
+        }
+    }
+}
+
+test "chunking detached and module comments" {
+    provide { TreeSitter } {
+        let source = "//! module\n// Copyright 2026\nfn a() {}\n/// detached\n\nfn b() {}\n"
+        let chunks = chunk_source(source, "lib.rs", .Some("rust"))
+        assert chunks[0].content == source
+        assert chunks[0].symbols.len() == 2
+        for s in chunks[0].symbols { assert s.docs.len() == 0 }
+    }
+}
+
+test "chunking nested test container restores outer context" {
+    provide { TreeSitter } {
+        let pad = std.text.repeat("β", 900)
+        let source = "mod outer {\n#[cfg(test)]\nmod inner { fn a() { /* $pad */ } }\nuse super::Widget;\n}\nuse outer::*;\n"
+        let chunks = chunk_source(source, "lib.rs", .Some("rust"))
+        let cases: [(str, Option<str>, bool); 3] = [
+            ("fn a", .Some("mod inner"), true),
+            ("use super", .Some("mod outer"), false),
+            ("use outer", .None, false),
+        ]
+        for (text, scope, flag) in cases {
+            let found = false
+            for c in chunks {
+                if c.content.contains(text) {
+                    assert c.scope == scope && c.is_test == flag
+                    found = true
+                }
+            }
+            assert found
+        }
+        assert chunk_join(chunks) == source
+    }
+}
+
+fn chunk_join(chunks: Vec<Chunk>) -> str {
+    let text: str = ""
+    for c in chunks { text.push(c.content) }
+    text
+}
+
+test "chunking rust_tree_sitter_chunking_small" {
+    provide { TreeSitter } {
+        let source = r#"
+use std::collections::HashMap;
+
+fn foo() {
+    println!("foo");
+}
+
+struct MyStruct {
+    field: i32,
+}
+"#
+        let chunks = chunk_source(source, "test.rs", .Some("rust"))
+        assert chunks.len() > 0
+        let text = chunk_join(chunks)
+        assert text.contains("fn foo")
+        assert text.contains("struct MyStruct")
+        assert text.contains("use std::collections")
+    }
+}
+
+test "chunking javascript_tree_sitter_chunking" {
+    provide { TreeSitter } {
+        let source = r#"
+const x = require('something');
+
+function hello() {
+    console.log("hello");
+}
+
+class Greeter {
+    greet() {
+        return "hi";
+    }
+}
+"#
+        let chunks = chunk_source(source, "test.js", .Some("javascript"))
+        assert chunks.len() > 0
+        let text = chunk_join(chunks)
+        assert text.contains("function hello")
+        assert text.contains("class Greeter")
+    }
+}
+
+test "chunking go_tree_sitter_chunking" {
+    provide { TreeSitter } {
+        let source = r#"
+package main
+
+import "fmt"
+
+func main() {
+    fmt.Println("hello")
+}
+
+func helper() int {
+    return 42
+}
+"#
+        let chunks = chunk_source(source, "test.go", .Some("go"))
+        assert chunks.len() > 0
+        let text = chunk_join(chunks)
+        assert text.contains("func main")
+        assert text.contains("func helper")
+    }
+}
+
+test "chunking kotlin_tree_sitter_chunking_small" {
+    provide { TreeSitter } {
+        let source = r#"
+package com.example
+
+import kotlin.collections.List
+
+class Foo {
+    fun bar() = 42
+}
+
+object Singleton {
+    val x: Int = 1
+}
+
+fun topLevel(): String = "hi"
+
+typealias Name = String
+"#
+        let chunks = chunk_source(source, "Foo.kt", .Some("kotlin"))
+        assert chunks.len() > 0
+        let text = chunk_join(chunks)
+        assert text.contains("class Foo")
+        assert text.contains("object Singleton")
+        assert text.contains("fun topLevel")
+        assert text.contains("typealias Name")
+    }
+}
+
+test "chunking ruby_tree_sitter_chunking" {
+    provide { TreeSitter } {
+        let source = r#"
+class Greeter
+  def initialize(name)
+    @name = name
+  end
+
+  def hello
+    "Hello, #{@name}!"
+  end
+end
+
+module Utils
+  def self.upcase(s)
+    s.upcase
+  end
+end
+
+def standalone
+  42
+end
+"#
+        let chunks = chunk_source(source, "test.rb", .Some("ruby"))
+        assert chunks.len() > 0
+        let text = chunk_join(chunks)
+        assert text.contains("class Greeter")
+        assert text.contains("module Utils")
+        assert text.contains("def standalone")
+    }
+}
+
+test "chunking php_tree_sitter_chunking" {
+    provide { TreeSitter } {
+        let source = r#"<?php
+namespace App\Controller;
+
+class UserController {
+    public function index() {
+        return 'list users';
+    }
+
+    public function show(int $id) {
+        return "user $id";
+    }
+}
+
+function helper() {
+    return 1;
+}
+"#
+        let chunks = chunk_source(source, "test.php", .Some("php"))
+        assert chunks.len() > 0
+        let text = chunk_join(chunks)
+        assert text.contains("class UserController")
+        assert text.contains("function helper")
+    }
+}
+
+test "chunking swift_tree_sitter_chunking" {
+    provide { TreeSitter } {
+        let source = r#"
+import Foundation
+
+struct User {
+    let name: String
+    let age: Int
+}
+
+class Greeter {
+    func hello(to user: User) -> String {
+        return "Hello, \(user.name)"
+    }
+}
+
+func standalone() -> Int {
+    return 42
+}
+"#
+        let chunks = chunk_source(source, "test.swift", .Some("swift"))
+        assert chunks.len() > 0
+        let text = chunk_join(chunks)
+        assert text.contains("struct User")
+        assert text.contains("class Greeter")
+        assert text.contains("func standalone")
+    }
+}

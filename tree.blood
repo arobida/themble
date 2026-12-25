@@ -1,0 +1,170 @@
+namespace themble
+
+struct TreeOptions {
+    root: str = "."
+    dirs: bool = false
+    symbols: bool = false
+    text: bool = false
+    depth: u64 = std.u64.MAX
+    langs: Vec<str> = []
+}
+
+fn tree_options(a: [str]) -> Option<TreeOptions> {
+    let o = TreeOptions {}
+    let has_root = false
+    let i: u64 = 1
+    while i < a.len() {
+        let arg = a[i]
+        i += 1
+        if arg == "--symbols" { o.symbols = true }
+        else if arg == "--include-text-files" { o.text = true }
+        else if arg == "-d" || arg == "--dirs-only" { o.dirs = true }
+        else if arg == "--lang" || arg == "--max-depth" || arg.starts_with("--lang=") || arg.starts_with("--max-depth=") {
+            let value = ""
+            if arg.contains("=") { value = arg.splitn("=", 2)[1].clone() }
+            else {
+                if i == a.len() { return .None }
+                value = a[i].clone()
+                i += 1
+            }
+            if arg.starts_with("--lang") { for lang in value.split(",") { o.langs.push(search_cli_norm_lang(lang)) } }
+            else {
+                let parsed: Option<u64> = try std.num.parse_u64(value)
+                let .Some(n) = parsed else { return .None }
+                o.depth = n
+            }
+        } else if has_root || arg.starts_with("-") { return .None }
+        else { o.root = arg.clone(); has_root = true }
+    }
+    .Some(o)
+}
+
+struct TreePath {
+    suffix: str
+    parts: Vec<str>
+}
+
+// Sorted depth-first traversal keeps each directory's descendants contiguous.
+fn tree_lines(files: [TreePath], depth: u64, prefix: str, o: TreeOptions, mut out: std.bytes.Bytes) {
+    if depth > o.depth { return }
+    let limit = files.len()
+    while o.dirs && limit > 0 && files[limit - 1].parts.len() == depth + 1 { limit -= 1 }
+    let i: u64 = 0
+    while i < limit {
+        let name = files[i].parts[depth]
+        let dir = files[i].parts.len() > depth + 1
+        if o.dirs && !dir { i += 1; continue }
+        let end = i + 1
+        while end < files.len() && files[end].parts[depth] == name { end += 1 }
+        let last = end == limit
+        out.push_str(prefix)
+        if depth > 0 { out.push_str(if last { "└── " } else { "├── " }) }
+        out.push_str(name)
+        if dir { out.push_str("/") }
+        else { out.push_str(files[i].suffix) }
+        out.push_str("\n")
+        if dir {
+            let pad = if depth == 0 { "" } else if last { "    " } else { "│   " }
+            tree_lines(files[i..end], depth + 1, "$prefix$pad", o, mut out)
+        }
+        i = end
+    }
+}
+
+fn tree_render(paths: [str], o: TreeOptions) -> std.bytes.Bytes needs { std.sys.Fs, TreeSitter } {
+    let files: Vec<TreePath> = []
+    for path in paths {
+        let .Some(source) = index_source(std.path.join(o.root, path)) else { continue }
+        if chunking_is_blank(source) { continue }
+        let suffix = std.bytes.Bytes.new()
+        let parts = path.split("/")
+        if o.symbols && !o.dirs && parts.len() - 1 <= o.depth { tree_symbols(source, path, mut suffix) }
+        files.push(TreePath { suffix: suffix.to_str() ?? "", parts: move parts })
+    }
+    let out = std.bytes.Bytes.new()
+    tree_lines(files, 0, "", o, mut out)
+    out
+}
+
+pub fn tree_cli(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, TreeSitter } {
+    let .Some(o) = tree_options(a) else {
+        std.sys.Stdio.eprintln("Usage: themble tree [PATH] [-d|--dirs-only] [--max-depth N] [--symbols] [--lang LANG,...] [--include-text-files]")
+        return 2
+    }
+    let .Some(paths) = walk_selected(o.root, o.text, o.langs) else { return 1 }
+    try {
+        let out = tree_render(paths, o)
+        std.sys.Stdio.write_out(out.view_of())?
+        0
+    } catch { std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("io error: $path"); 1 } }
+}
+
+fn tree_symbol(t: Tree, at: u64) -> Option<str> needs { TreeSitter } {
+    let kind = chunking_kind(t.lang, t.nodes[at].kind)
+    match kind {
+        "export_statement" | "decorated_definition" | "type_declaration" => {
+            let i = at + 1
+            while i < t.nodes[at].next.to_u64() {
+                if tree_symbol(t, i) is .Some(name) { return .Some(name) }
+                i = t.nodes[i].next.to_u64()
+            }
+            return .None
+        },
+        "function_item" | "struct_item" | "enum_item" | "trait_item" | "impl_item" | "mod_item" | "function_definition" | "class_definition" | "function_declaration" | "class_declaration" | "interface_declaration" | "enum_declaration" | "type_spec" | "class_specifier" | "struct_specifier" | "class" | "module" | "trait_declaration" | "struct_declaration" => (),
+        _ => return .None,
+    }
+    let c_fn = kind == "function_definition" && (LANGS[t.lang.to_u64()] == "c" || LANGS[t.lang.to_u64()] == "cpp")
+    let field = if kind == "impl_item" { "type" } else if c_fn { "declarator" } else { "name" }
+    let .Some(id) = chunking_field(t, at, field) else {
+        if c_fn {
+            let node = t.nodes[at]
+            let text = std.text.from_utf8_lossy(t.src.view_of()[node.start.to_u64()..node.end.to_u64()])
+            let end: u64 = 0
+            for _ in 0..40 {
+                if end == text.len() { break }
+                end += std.text.decode_char(text, end).len
+            }
+            return .Some(text[0..end].clone())
+        }
+        return .None
+    }
+    let n = t.nodes[id]
+    if c_fn && chunking_field(t, id, field) is .Some(inner) { n = t.nodes[inner] }
+    .Some(std.text.from_utf8_lossy(t.src.view_of()[n.start.to_u64()..n.end.to_u64()]))
+}
+
+fn tree_symbols(source: str, path: str, mut out: std.bytes.Bytes) needs { TreeSitter } {
+    let .Some(lang) = language_for_path(path) else { return }
+    let .Some(id) = grammar_for(path, lang) else { return }
+    let t = parse(id, std.bytes.of_str(source), [])
+    let names: Vec<str> = []
+    let i: u64 = 1
+    while i < t.nodes.len() {
+        if tree_symbol(t, i) is .Some(name) {
+            if !names.contains(name) {
+                if names.len() == 0 { out.push_str("  (") }
+                else if names.len() < 6 { out.push_str(", ") }
+                if names.len() < 6 { out.push_str(name) }
+                names.push(name)
+            }
+        }
+        i = t.nodes[i].next.to_u64()
+    }
+    if names.len() > 6 { out.push_str(", +${names.len() - 6}") }
+    if names.len() > 0 { out.push_str(")") }
+}
+
+test "tree directories hide leaves and keep final connector" {
+    let files: Vec<TreePath> = [TreePath { parts: ["src", "a.rs"], suffix: "" }, TreePath { parts: ["src", "b", "x.rs"], suffix: "" }, TreePath { parts: ["src", "c.rs"], suffix: "" }]
+    let out = std.bytes.Bytes.new()
+    tree_lines(files, 0, "", TreeOptions { dirs: true }, mut out)
+    assert (out.to_str() ?? "") == "src/\n└── b/\n"
+}
+
+test "tree symbols deduplicate and cap at six" {
+    provide { TreeSitter } {
+        let out = std.bytes.Bytes.new()
+        tree_symbols("struct A; impl A {} struct B; struct C; struct D; struct E; struct F; struct G;", "x.rs", mut out)
+        assert (out.to_str() ?? "") == "  (A, B, C, D, E, F, +1)"
+    }
+}

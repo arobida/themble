@@ -1,0 +1,49 @@
+namespace themble
+
+/// Half-open byte range.
+@derive(Copy)
+pub struct ByteRange {
+    pub start: u64
+    pub end: u64
+}
+
+/// Absolute UTF-8 byte offsets, end exclusive. `start` includes attached docs and attributes.
+pub struct SymbolSpan {
+    pub start: u64
+    pub declaration: u64
+    pub end: u64
+    pub name: Option<str>
+    pub docs: Vec<ByteRange>
+}
+
+pub struct Chunk {
+    /// Parser metadata; not part of the CLI JSON or the text sent to the models.
+    pub symbols: Vec<SymbolSpan>
+    pub content: str
+    pub file_path: str
+    pub start_line: u64
+    pub end_line: u64
+    pub language: Option<str>
+    pub scope: Option<str>
+    pub is_test: bool
+}
+
+pub fn Chunk.location(c: Chunk) -> str {
+    "${c.file_path}:${c.start_line}-${c.end_line}"
+}
+
+pub struct MatchLine {
+    pub line: u64
+    pub content: str
+}
+
+pub struct SearchResult {
+    pub chunk: Chunk
+    pub score: f64
+    pub match_lines: Vec<MatchLine>
+}
+
+test "a chunk's location is path:start-end" {
+    let c = Chunk { symbols: [], content: "x", file_path: "a.rs", start_line: 1, end_line: 2, language: .None, scope: .None, is_test: false }
+    assert c.location() == "a.rs:1-2"
+}

@@ -1,0 +1,125 @@
+namespace themble
+
+fn search_dot(a: [f32], b: [f32]) -> f64 {
+    if a.len() != b.len() { return 0.0 }
+    let dot: f32 = 0.0
+    let aa: f32 = 0.0
+    let bb: f32 = 0.0
+    for i in 0..a.len() {
+        dot += a[i] * b[i]
+        aa += a[i] * a[i]
+        bb += b[i] * b[i]
+    }
+    if aa == 0.0 || bb == 0.0 { return 0.0 }
+    (dot / (aa * bb).sqrt()).to_f64()
+}
+
+fn search_selected(c: Chunk, langs: Vec<str>, paths: Vec<str>) -> bool {
+    if !langs.is_empty() && !langs.contains(c.language.clone() ?? "") { return false }
+    if paths.is_empty() { return true }
+    for p in paths {
+        if p == "." || (!p.is_empty() && (c.file_path == p || c.file_path.starts_with("$p/"))) { return true }
+    }
+    false
+}
+
+fn search_channels(idx: CodeIndex, query: str, k: u64, langs: Vec<str>, paths: Vec<str>, dense: [f32], sparse: SparseRow) -> Vec<SearchResult> {
+    let semantic: Vec<SearchScore> = []
+    let lexical: Vec<SearchScore> = []
+    let weights = std.Map.new<u32, f32>()
+    for i in 0..sparse.indices.len() { weights.insert(sparse.indices[i], sparse.values[i]) }
+    let n = idx.chunks.len()
+    let eligible = Vec.filled<bool>(n, false)
+    for i in 0..n {
+        if !search_selected(idx.chunks[i], langs, paths) { continue }
+        eligible[i] = true
+        if i < idx.dense.len() && dense.len() > 0 {
+            semantic.push(SearchScore { id: i, score: search_dot(dense, idx.dense[i]) })
+        }
+        if i < idx.sparse.len() {
+            let row = idx.sparse[i]
+            let score: f32 = 0.0
+            for j in 0..row.indices.len() {
+                if weights.lookup(row.indices[j]) is .Some(w) { score += w * row.values[j] }
+            }
+            if score > 0.0 { lexical.push(SearchScore { id: i, score: score.to_f64() }) }
+        }
+    }
+    let terms = text_query_keywords(query)
+    let ranked: Vec<SearchScore> = []
+    if semantic.is_empty() {
+        lexical.sort_by(search_order)
+        ranked = move lexical
+    } else {
+        let alpha = search_alpha(query)
+        let limit = if k < 10 { 50 } else if k > n / 5 { n } else { k * 5 }
+        let scores = Vec.filled<f64>(n, 0.0)
+        search_fuse(mut scores, mut semantic, alpha, limit)
+        search_fuse(mut scores, mut lexical, 1.0 - alpha, limit)
+        search_boost(idx.chunks, mut scores, eligible, query, terms)
+        if idx.graph is .Some(g) { search_graph_boost(idx.chunks, mut scores, eligible, g) }
+        ranked = search_rerank(idx.chunks, scores, query)
+    }
+    let results: Vec<SearchResult> = []
+    for row in ranked {
+        if results.len() == k || row.score < ranked[0].score * 0.12 { break }
+        let c = idx.chunks[row.id]
+        results.push(SearchResult { chunk: c.clone(), score: row.score, match_lines: search_matches(c, terms) })
+    }
+    results
+}
+
+fn search_filtered(idx: CodeIndex, query: str, k: u64, langs: Vec<str>, paths: Vec<str>) -> Option<Vec<SearchResult>> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    if idx.chunks.is_empty() || k == 0 { return .Some([]) }
+    let .Some(enc) = load_encoder("dense") else { return .None }
+    let dense = dense_row(enc, query)
+    let .Some(q) = load_encoder("query") else { return .None }
+    .Some(search_channels(idx, query, k, langs, paths, dense, sparse_row(q, query)))
+}
+
+pub fn search_rank(idx: CodeIndex, query: str, k: u64) -> Vec<SearchResult> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    search_filtered(idx, query, k, [], []) ?? []
+}
+
+fn search_related(idx: CodeIndex, file: str, line: u64, k: u64) -> Option<Vec<SearchResult>> {
+    let src = idx.chunks.len()
+    for i in 0..idx.chunks.len() {
+        let c = idx.chunks[i]
+        if c.file_path != file || line < c.start_line || line > c.end_line { continue }
+        if line < c.end_line { src = i; break }
+        if src == idx.chunks.len() { src = i }
+    }
+    if src >= idx.dense.len() { return .None }
+    let rows: Vec<SearchScore> = []
+    for i in 0..idx.dense.len() {
+        if i == src { continue }
+        if idx.chunks[src].language is .Some(lang) {
+            if (idx.chunks[i].language.clone() ?? "") != lang { continue }
+        }
+        rows.push(SearchScore { id: i, score: search_dot(idx.dense[src], idx.dense[i]) })
+    }
+    rows.sort_by(search_order)
+    let results: Vec<SearchResult> = []
+    for row in rows {
+        if results.len() == k { break }
+        results.push(SearchResult { chunk: idx.chunks[row.id].clone(), score: row.score, match_lines: [] })
+    }
+    .Some(move results)
+}
+
+test "search filters before fusion and resolves overlapping related locations" {
+    let a = Chunk { symbols: [], content: "fn query_data() {}", file_path: "src/a.rs", start_line: 1, end_line: 3, language: .Some("rust"), scope: .None, is_test: false }
+    let b = a.clone()
+    b.start_line = 3
+    b.end_line = 5
+    b.content = "fn other() {}"
+    let c = a.clone()
+    c.file_path = "src2/c.rs"
+    let row = SparseRow { indices: [2], values: [1.0] }
+    let idx = CodeIndex { chunks: [a, b, c], dense: [[1.0, 0.0], [0.0, 1.0], [0.0, 1.0]], sparse: [row.clone(), row.clone(), row.clone()] }
+    let hits = search_channels(idx, "query_data", 3, ["rust"], ["src"], [1.0, 0.0], row)
+    assert hits.len() == 1 && hits[0].match_lines[0].line == 1
+    let related = search_related(idx, "src/a.rs", 3, 1) ?? []
+    assert related.len() == 1 && related[0].chunk.file_path == "src2/c.rs"
+    assert search_related(idx, "src/a.rs", 9, 1).is_none()
+}

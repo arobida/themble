@@ -1,0 +1,82 @@
+namespace themble
+
+pub fn text_strip_comments(content: str, language: Option<str>) -> str {
+    let lang = language ?? ""
+    let hash = lang == "python" || lang == "ruby" || lang == "shell" || lang == "bash"
+    let block = false
+    let out = ""
+    for line in content.lines() {
+        let t = line.trim()
+        if hash {
+            if t.starts_with("#") { continue }
+        } else {
+            if block || t.contains("/*") {
+                block = !t.contains("*/")
+                continue
+            }
+            if t.starts_with("//") && !t.starts_with("///") { continue }
+        }
+        if t.is_empty() {
+            if !out.ends_with("\n\n") { out.push("\n") }
+        } else {
+            out.push(line)
+            out.push("\n")
+        }
+    }
+    out.trim()
+}
+
+fn text_import(t: str) -> bool {
+    t.starts_with("use ") || t.starts_with("import ") || t.starts_with("from ") ||
+        t.starts_with("require(") || t.starts_with("#include ") ||
+        t.starts_with("const {") || t.starts_with("module ")
+}
+
+fn text_body_start(t: str) -> bool {
+    let words = t.split_whitespace()
+    let i: u64 = 0
+    if i < words.len() && words[i] == "pub" { i += 1 }
+    if i < words.len() && words[i] == "async" { i += 1 }
+    if i + 1 >= words.len() { return false }
+    let name = words[i + 1]
+    "fn def function func class struct enum trait interface type export".split(" ").contains(words[i]) &&
+        (name.starts_with("_") || std.text.is_alphanumeric(name.decode_char(0).c))
+}
+
+pub fn text_strip(content: str, language: Option<str>) -> str {
+    let out: Vec<str> = []
+    let body = false
+    let depth: i64 = 0
+    let skipped: u64 = 0
+    for line in text_strip_comments(content, language).lines() {
+        let t = line.trim()
+        let keep = true
+        if !text_import(t) {
+            if text_body_start(t) {
+                body = true
+                depth = 0
+            } else if body {
+                for i in 0..t.len() {
+                    if t.byte(i) == 123 { depth += 1 }
+                    if t.byte(i) == 125 { depth -= 1 }
+                }
+                keep = t == "}" || t.ends_with("{")
+                body = depth > 0
+            }
+        }
+        if !keep { skipped += 1 }
+        if skipped > 0 && (keep || !body) {
+            out.push("    [... ${skipped} lines]")
+            skipped = 0
+        }
+        if keep { out.push(line.clone()) }
+    }
+    if skipped > 0 { out.push("    [... ${skipped} lines]") }
+    std.text.join(out, "\n")
+}
+
+test "text strip keeps docs and imports and collapses body lines" {
+    let code = "// skip\nuse a;\n/* skip\n*/\n\n\n/// doc\npub fn run()\n{\n  a();\n  b();\n}"
+    assert text_strip(code, .Some("rust")) == "use a;\n\n/// doc\npub fn run()\n{\n    [... 2 lines]\n}"
+    assert text_strip("# skip\nfrom x import y\nx = 1 // 2", .Some("python")) == "from x import y\nx = 1 // 2"
+}

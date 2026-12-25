@@ -1,0 +1,166 @@
+namespace themble
+
+fn text_name(s: str) -> str {
+    let i: u64 = 0
+    while i < s.len() {
+        let d = s.decode_char(i)
+        if s.byte(i) != 95 && s.byte(i) != 36 && !std.text.is_alphanumeric(d.c) { break }
+        i += d.len
+    }
+    s[0..i].clone()
+}
+
+fn text_arrow(t: str) -> Option<str> {
+    let s = t.clone()
+    if s.starts_with("export ") {
+        s = s[6..s.len()].trim_start()
+        if s.starts_with("default ") { s = s[7..s.len()].trim_start() }
+    }
+    if !s.starts_with("const ") && !s.starts_with("let ") && !s.starts_with("var ") { return .None }
+    let tail = s[text_name(s).len()..s.len()].trim_start()
+    let name = text_name(tail)
+    if name.is_empty() || std.text.is_ascii_digit(name.byte(0)) { return .None }
+    let rhs = tail[name.len()..tail.len()].trim_start()
+    if !rhs.starts_with("=") { return .None }
+    let args = rhs[1..rhs.len()].trim_start()
+    if args.starts_with("async ") { args = args[5..args.len()].trim_start() }
+    let end = text_name(args).len()
+    if args.starts_with("(") {
+        end = args.find_byte_in(0, args.len(), 41)
+        if end == args.len() { return .None }
+        end += 1
+    }
+    if end > 0 && args[end..args.len()].trim_start().starts_with("=>") { return .Some(name) }
+    .None
+}
+
+// An unnamed declaration (e.g. impl<T>) still starts a signature.
+fn text_declaration(line: str) -> Option<str> {
+    let s = line.trim_start()
+    if s.contains("=>") {
+        let arrow = text_arrow(s)
+        if arrow != .None { return arrow }
+    }
+    while !s.is_empty() {
+        let word = text_name(s)
+        if word.is_empty() { break }
+        let tail = s[word.len()..s.len()].trim_start()
+        if " fn function def class struct enum trait impl interface type mod func fun namespace package protocol record typedef module defmodule object ".contains(" ${word} ") {
+            return .Some(text_name(tail))
+        }
+        if !" pub export public private protected static abstract final async const unsafe extern ".contains(" ${word} ") { break }
+        if word == "pub" && tail.starts_with("(") {
+            let end = tail.find_byte_in(0, tail.len(), 41)
+            if end == tail.len() { break }
+            tail = tail[end + 1..tail.len()].trim_start()
+        }
+        if word == "export" && tail.starts_with("default ") { tail = tail[7..tail.len()].trim_start() }
+        s = tail
+    }
+    .None
+}
+
+pub fn text_definition_name(line: str) -> str { text_declaration(line) ?? "" }
+
+pub fn text_is_definition_line(line: str) -> bool { text_declaration(line) != .None }
+
+fn text_format(line: str) -> str {
+    let s = line.trim()
+    while s.ends_with("{") { s = s[0..s.len() - 1].clone() }
+    s = s.trim_end()
+    let i: u64 = 0
+    for n in 0..500 {
+        if i == s.len() { return s }
+        i += s.decode_char(i).len
+    }
+    if i == s.len() { return s }
+    "${s[0..i]}…"
+}
+
+fn text_depth(s: str, mut quoted: bool, mut depth: i64) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if quoted {
+            if b == 34 && (i == 0 || s.byte(i - 1) != 92) { quoted = false }
+        } else if b == 34 { quoted = true }
+        else if b == 40 || b == 91 { depth += 1 }
+        else if b == 41 || b == 93 {
+            depth -= 1
+            if depth < 0 { return false }
+        }
+    }
+    true
+}
+
+pub fn text_is_well_formed(sig: str) -> bool {
+    let s = sig.trim_end()
+    let depth: i64 = 0
+    let quoted = false
+    if s.is_empty() || sig.ends_with("...") || !text_depth(s, mut quoted, mut depth) || depth != 0 { return false }
+    let last = s.decode_char(s.floor_char_boundary(s.len() - 1)).c
+    s.ends_with(")") || s.ends_with(";") || s.ends_with("}") || s.ends_with(":") ||
+        s.ends_with(">") || s.contains("=>") || std.text.is_alphanumeric(last)
+}
+
+fn text_collect(lines: [str], start: u64) -> str {
+    let combined = ""
+    let depth: i64 = 0
+    let quoted = false
+    for i in start..lines.len() {
+        if i == start + 20 { break }
+        let t = lines[i].trim()
+        if i > start { combined.push(" ") }
+        combined.push(t)
+        if !text_depth(t, mut quoted, mut depth) { break }
+        if depth <= 0 && (t.ends_with("{") || t.ends_with(";") || t.contains("=>") ||
+            t.ends_with(":") || (i > start && !combined.trim_end().ends_with(","))) { break }
+    }
+    text_format(combined)
+}
+
+pub fn text_signature_near(chunk: Chunk, matches: [MatchLine], query: str) -> str {
+    let lines = chunk.content.lines()
+    let terms = text_query_keywords(query)
+    let fallback = lines.len()
+    let chosen = lines.len()
+    let best: u64 = 0
+    for i in 0..lines.len() {
+        let t = lines[i].trim()
+        if t.is_empty() || t.starts_with("//") || t.starts_with("/*") || t.starts_with("*") || t.starts_with("#") { continue }
+        if fallback == lines.len() { fallback = i }
+        match text_declaration(t) {
+            .None => continue
+            .Some(name) => {
+                if terms.is_empty() && matches.len() == 0 { return text_collect(lines, i) }
+                if terms.contains(name.lower()) { return text_collect(lines, i) }
+                let score: u64 = 0
+                if !terms.is_empty() {
+                    for part in text_split_identifier(name) { if terms.contains(part) { score += 1 } }
+                }
+                if score > best || chosen == lines.len() ||
+                    (best == 0 && matches.len() > 0 && chunk.start_line + i <= matches[0].line) {
+                    best = score
+                    chosen = i
+                }
+            }
+        }
+    }
+    if chosen < lines.len() { return text_collect(lines, chosen) }
+    if fallback < lines.len() { return text_format(lines[fallback]) }
+    ""
+}
+
+pub fn text_signature(chunk: Chunk) -> str { text_signature_near(chunk, [], "") }
+
+test "text signatures join arguments and prioritize matching names" {
+    let c = Chunk { symbols: [], content: "// doc\npub(crate) fn read(\n x: i32,\n) {\n}\nexport const fetchUser = async (id) => {", file_path: "", start_line: 10, end_line: 15, language: .None, scope: .None, is_test: false }
+    assert text_signature(c) == "pub(crate) fn read( x: i32, )"
+    assert text_signature_near(c, [], "user") == "export const fetchUser = async (id) =>"
+    let hits: Vec<MatchLine> = [MatchLine { line: 15, content: "" }]
+    assert text_signature_near(c, hits, "") == "export const fetchUser = async (id) =>"
+    assert text_signature_near(c, hits, "read") == text_signature(c)
+    assert text_format("界".repeat(501)).char_count() == 501
+    assert text_format("界".repeat(501)).ends_with("…")
+    assert text_is_well_formed(text_signature(c))
+    assert !text_is_well_formed("fn read(")
+}

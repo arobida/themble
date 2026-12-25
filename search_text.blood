@@ -1,0 +1,38 @@
+namespace themble
+
+fn search_words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 128 || b == 95 || std.text.is_ascii_alpha(b) || (i > start && std.text.is_ascii_digit(b)) { continue }
+        if start < i { out.push(s[start..i].clone()) }
+        start = i + 1
+    }
+    if start < s.len() { out.push(s[start..s.len()].clone()) }
+    out
+}
+
+fn search_hits(terms: [str], s: str) -> u64 {
+    let tokens = text_tokenize(s)
+    let count: u64 = 0
+    for t in terms { if tokens.contains(t) { count += 1 } }
+    count
+}
+
+fn search_matches(c: Chunk, terms: [str]) -> Vec<MatchLine> {
+    let out: Vec<MatchLine> = []
+    if terms.len() == 0 { return out }
+    let line = c.start_line
+    for text in c.content.lines() {
+        if search_hits(terms, text) > 0 { out.push(MatchLine { line: line, content: text.trim() }) }
+        line += 1
+    }
+    out
+}
+
+test "search splits camel case, acronyms and snake case" {
+    let keys = text_tokenize("HTTPServer find_related")
+    assert keys.contains("http") && keys.contains("server") && keys.contains("related")
+    assert text_definition_name("pub fn find_related(x: T)") == "find_related"
+}

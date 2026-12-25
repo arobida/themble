@@ -1,0 +1,59 @@
+namespace themble
+
+fn pattern_args(a: [str]) -> Option<Vec<str>> {
+    let positional: Vec<str> = []
+    let flags: Vec<str> = []
+    let i: u64 = 1
+    let options = true
+    while i < a.len() {
+        let arg = a[i]
+        if options && arg == "--" {
+            options = false
+        } else if options && arg == "--lang" {
+            i += 1
+            if i == a.len() { return .None }
+            flags.push("--lang")
+            flags.push(a[i].clone())
+        } else if options && arg.starts_with("--lang=") {
+            flags.push(arg.clone())
+        } else if options && arg == "--compact" {
+            flags.push("--json=stream")
+        } else if options && arg.starts_with("-") {
+            return .None
+        } else {
+            positional.push(arg.clone())
+        }
+        i += 1
+    }
+    if positional.len() == 0 || positional.len() > 2 { return .None }
+    let args: Vec<str> = ["--pattern", positional[0].clone()]
+    for flag in flags { args.push(flag.clone()) }
+    args.push("--")
+    args.push(if positional.len() == 2 { positional[1].clone() } else { "." })
+    .Some(move args)
+}
+
+fn pattern_cli(a: [str]) -> u8 needs { std.sys.Process, std.sys.Stdio } {
+    match pattern_args(a) {
+        .None => {
+            std.sys.Stdio.eprintln("Usage: themble find-pattern PATTERN [PATH] [--lang LANGUAGE] [--compact]")
+            2
+        },
+        .Some(args) => try {
+            let _ = std.sys.Process.run_status(std.sys.Command {
+                program: "ast-grep", args: move args, cwd: ".", stdout: .Inherit, stderr: .Inherit, timeout_ns: 0
+            })?
+            0
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("Could not launch ast-grep. Install with `cargo install ast-grep` and retry.")
+                1
+            },
+        },
+    }
+}
+
+test "pattern arguments keep paths separate from options" {
+    assert pattern_args(["find-pattern", "--lang"]) == .None
+    assert pattern_args(["find-pattern", "x", "--compact", "--", "-path"]) == .Some(["--pattern", "x", "--json=stream", "--", "-path"])
+}

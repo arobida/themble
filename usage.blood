@@ -1,0 +1,40 @@
+namespace themble
+
+fn usage_for(command: str) -> Option<str> {
+    match command {
+        "search" => .Some("QUERY [PATH] [-k N] [--lang LANG] [--path FILES] [--compact|--outline|--group|--json] [--strip] [--model MODEL] [--include-text-files]"),
+        "find-related" => .Some("FILE LINE [PATH] [-k N] [--json] [--model MODEL] [--include-text-files]"),
+        "deps" => .Some("FILE [PATH] [--tree|--json|--dot] [--max-depth N]"),
+        "impact" => .Some("FILE [PATH] [--tree|--json|--dot] [--max-depth N]"),
+        "find-pattern" => .Some("PATTERN [PATH] [--lang LANGUAGE] [--compact]"),
+        "plan" => .Some("TASK [PATH] [-k N] [--json] [--model MODEL] [--include-text-files]"),
+        "savings" => .Some("[--verbose]"),
+        "tree" => .Some("[PATH] [-d] [--max-depth N] [--symbols] [--lang LANG] [--include-text-files]"),
+        "encode" => .Some("[TEXT] [--file FILE] [--model MODEL]"),
+        "digest" => .Some("[FILE] [--format auto|cargo|pnpm|tsc|pytest|ci|go|gradle|ruff|mypy|compiler] [--show-format]"),
+        _ => .None,
+    }
+}
+
+fn cli_help(command: str) -> u8 needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.new()
+    if command == "" {
+        out.push_str("Usage: themble <COMMAND>\n\n")
+        for name in ["search", "find-related", "deps", "impact", "find-pattern", "plan", "savings", "tree", "encode", "digest"] {
+            if usage_for(name) is .Some(args) { out.push_str("  $name $args\n") }
+        }
+    } else if command == "--version" || command == "-V" {
+        out.push_str("themble 0.1.0 (Blood)\n")
+    } else if usage_for(command) is .Some(args) {
+        out.push_str("Usage: themble $command $args\n")
+    } else {
+        std.sys.Stdio.eprintln("Unknown command: $command. Run themble --help.")
+        return 2
+    }
+    try {
+        std.sys.Stdio.write_out(out.view_of())?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}

@@ -1,0 +1,588 @@
+namespace themble
+
+@derive(Copy)
+struct SearchScore { id: u64, score: f64 }
+
+struct SearchDefinitionRegexes {
+    general: regex.Matcher
+    sql: regex.Matcher
+}
+
+const SEARCH_SYMBOL_QUERY_PATTERN: str = r"^(?:[A-Za-z_][A-Za-z0-9_]*(?:(?:::|\\|->|\.)[A-Za-z_][A-Za-z0-9_]*)+|_[A-Za-z0-9_]*|[A-Za-z][A-Za-z0-9]*[A-Z_][A-Za-z0-9_]*|[A-Z][A-Za-z0-9]*)$"
+
+const SEARCH_EMBEDDED_SYMBOL_PATTERN: str = r"\b(?:[A-Z][a-z][a-zA-Z0-9]*[A-Z][a-zA-Z0-9]*|[a-z][a-zA-Z0-9]*[A-Z][a-zA-Z0-9]+)\b"
+
+const SEARCH_DEFINITION_BODY: str = "class|module|defmodule|def|interface|@interface|struct|enum|trait|type|func|function|object|abstract class|data class|fn|fun|package|namespace|protocol|record|typedef"
+
+const SEARCH_SQL_BODY: str = "CREATE TABLE|CREATE VIEW|CREATE PROCEDURE|CREATE FUNCTION"
+
+fn search_order(a: SearchScore, b: SearchScore) -> std.Ordering {
+    if a.score > b.score { return .Less }
+    if a.score < b.score { return .Greater }
+    if a.id < b.id { return .Less }
+    if a.id > b.id { return .Greater }
+    .Equal
+}
+
+fn search_fuse(mut scores: [f64], mut rows: Vec<SearchScore>, weight: f64, limit: u64) {
+    rows.sort_by(search_order)
+    for i in 0..rows.len() {
+        if i == limit { break }
+        scores[rows[i].id] += weight / (61.0 + i.to_f64())
+    }
+}
+
+fn search_alpha(q: str) -> f64 {
+    let words = q.split_whitespace()
+    let code = false
+    for w in words {
+        if w.contains("_") || w.contains(".") || w.contains(":") { code = true }
+        for i in 1..w.len() { if std.text.is_ascii_upper(w.byte(i)) { code = true } }
+    }
+    if words.len() == 1 && (code || std.text.is_ascii_upper(words[0].byte(0)) || q.contains("->") || q.contains("\\")) { return 0.3 }
+    if words.len() > 1 && !code { return 0.7 }
+    0.5
+}
+
+fn search_path_penalty(path: str) -> f64 {
+    let name = std.path.file_name(path) ?? ""
+    let test_file = name.starts_with("test_helper")
+    for suffix in "_test.py _test.go Test.java Tests.java Test.php _spec.rb _test.rb .test.js .test.jsx .test.ts .test.tsx .spec.js .spec.jsx .spec.ts .spec.tsx Test.kt Tests.kt Spec.kt Test.swift Tests.swift Spec.swift Test.cs Tests.cs _test.cpp _test.c Spec.scala Suite.scala Test.scala _test.dart _spec.lua _test.lua".split(" ") {
+        if name.ends_with(suffix) { test_file = true }
+    }
+    if name.starts_with("test_") {
+        for ext in ".py .cpp .c .dart .lua".split(" ") { if name.ends_with(ext) { test_file = true } }
+    }
+    let compat = false
+    let example = false
+    for part in path.split("/") {
+        if " test tests __tests__ spec testing ".contains(" $part ") { test_file = true }
+        if " compat _compat legacy ".contains(" $part ") { compat = true }
+        if " example examples _example _examples doc_src docs_src ".contains(" $part ") { example = true }
+    }
+    let factor: f64 = 1.0
+    if test_file { factor *= 0.3 }
+    if compat { factor *= 0.3 }
+    if example { factor *= 0.3 }
+    if name == "__init__.py" || name == "package-info.java" { factor *= 0.5 }
+    if name.ends_with(".d.ts") { factor *= 0.7 }
+    factor
+}
+
+fn search_peak(xs: [f64]) -> f64 {
+    let peak: f64 = 0.0
+    for x in xs { if x > peak { peak = x } }
+    peak
+}
+
+fn search_compile(p: str) -> Option<regex.Matcher> {
+    try { .Some(regex.Matcher.compile(p, regex.CompileOptions {})?) } catch { regex.Refused { .. } => .None }
+}
+
+fn search_regex_escape(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let d = s.decode_char(i)
+        if d.len == 1 {
+            let b = s.byte(i)
+            if b == 92 || b == 46 || b == 43 || b == 42 || b == 63 || b == 40 || b == 41 || b == 124 || b == 91 || b == 93 || b == 123 || b == 125 || b == 94 || b == 36 || b == 35 || b == 38 || b == 45 || b == 126 {
+                out.push("\\")
+            }
+        }
+        out.push(s[i..i + d.len])
+        i += d.len
+    }
+    out
+}
+
+fn search_is_symbol_query(query: str) -> bool {
+    if search_compile(SEARCH_SYMBOL_QUERY_PATTERN) is .Some(rx) {
+        return regex.is_match(rx, query.trim())
+    }
+    false
+}
+
+fn search_extract_symbol_name(query: str) -> str {
+    let q = query.trim()
+    for sep in ["::", "\\", "->", "."] {
+        let pos = q.rfind(sep) ?? q.len()
+        if pos < q.len() { return q[pos + sep.len()..q.len()].clone() }
+    }
+    q.clone()
+}
+
+fn search_definition_regexes(symbol_name: str) -> Option<SearchDefinitionRegexes> {
+    let escaped = search_regex_escape(symbol_name)
+    let ns_prefix = r"(?:[A-Za-z_][A-Za-z0-9_]*(?:\.|::))*"
+    let tail = "\\s+${ns_prefix}${escaped}(?:\\s|[<({\\[;:]|$)"
+    let general = search_compile("(?m)(?:^|\\s)(?:${SEARCH_DEFINITION_BODY})${tail}")?
+    let sql = search_compile("(?mi)(?:^|\\s)(?:${SEARCH_SQL_BODY})${tail}")?
+    .Some(SearchDefinitionRegexes { general: move general, sql: move sql })
+}
+
+fn search_trim_end_s(s: str) -> str {
+    let out = s.clone()
+    while out.ends_with("s") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+fn search_stem_matches(stem: str, name: str) -> bool {
+    let stem_norm = stem.replace("_", "")
+    stem == name
+        || stem_norm == name
+        || search_trim_end_s(stem) == name
+        || search_trim_end_s(stem_norm) == name
+}
+
+fn search_file_stem(file_path: str) -> str {
+    let file = std.path.file_name(file_path) ?? ""
+    let dot = file.rfind(".") ?? file.len()
+    if dot == 0 { file.lower() } else { file[0..dot].lower() }
+}
+
+fn search_definition_tier(chunk: Chunk, names: Set<str>, patterns: [SearchDefinitionRegexes], boost_unit: f64) -> Option<f64> {
+    let matched = false
+    for i in 0..patterns.len() {
+        if regex.is_match(patterns[i].general, chunk.content) || regex.is_match(patterns[i].sql, chunk.content) {
+            matched = true
+            break
+        }
+    }
+    if !matched { return .None }
+    let stem = search_file_stem(chunk.file_path)
+    let multiplier: f64 = 1.0
+    for name in names.items_view() {
+        if search_stem_matches(stem, name.lower()) {
+            multiplier = 1.5
+            break
+        }
+    }
+    .Some(boost_unit * multiplier)
+}
+
+fn search_boost_symbol(chunks: [Chunk], mut scores: [f64], eligible: [bool], query: str, peak: f64) {
+    let symbol_name = search_extract_symbol_name(query)
+    let names: Set<str> = Set.new()
+    let _ = names.insert(symbol_name.clone())
+    let trimmed = query.trim()
+    if symbol_name != trimmed { let _ = names.insert(trimmed.clone()) }
+
+    let patterns: Vec<SearchDefinitionRegexes> = []
+    for name in names.items_view() {
+        if search_definition_regexes(name.clone()) is .Some(pair) { patterns.push(move pair) }
+    }
+    let boost_unit = peak * 3.0
+    for i in 0..scores.len() {
+        if scores[i] == 0.0 { continue }
+        if search_definition_tier(chunks[i], names, patterns, boost_unit) is .Some(tier) {
+            scores[i] += tier
+        }
+    }
+    let sym_lower = symbol_name.lower()
+    for i in 0..chunks.len() {
+        if !eligible[i] || scores[i] != 0.0 { continue }
+        let stem = search_file_stem(chunks[i].file_path)
+        if !search_stem_matches(stem, sym_lower) { continue }
+        if search_definition_tier(chunks[i], names, patterns, boost_unit) is .Some(tier) {
+            scores[i] = tier
+        }
+    }
+}
+
+fn search_count_keyword_matches(keywords: [str], parts: [str]) -> u64 {
+    let part_set: Set<str> = Set.new()
+    for part in parts { let _ = part_set.insert(part.clone()) }
+    let exact: Set<str> = Set.new()
+    let n: u64 = 0
+    for kw in keywords {
+        if part_set.contains(kw) && exact.insert(kw.clone()) { n += 1 }
+    }
+    if n == keywords.len() { return n }
+    for kw in keywords {
+        if exact.contains(kw) { continue }
+        let found = false
+        for part in parts {
+            let kw_len = kw.len()
+            let part_len = part.len()
+            let shorter = if kw_len <= part_len { kw } else { part }
+            let longer = if kw_len <= part_len { part } else { kw }
+            if shorter.len() >= 3 && longer.starts_with(shorter) {
+                found = true
+                break
+            }
+        }
+        if found { n += 1 }
+    }
+    n
+}
+
+fn search_boost_stems(chunks: [Chunk], mut scores: [f64], query: str, peak: f64) {
+    let keywords: Vec<str> = []
+    for w in search_words(query) {
+        let word = w.lower()
+        if word.len() > 2 && !text_is_stopword(word) && !keywords.contains(word) {
+            keywords.push(word.clone())
+        }
+    }
+    if keywords.len() == 0 { return }
+    let boost = peak
+    let cache = std.Map.new<str, Vec<str>>()
+    for i in 0..scores.len() {
+        if scores[i] == 0.0 { continue }
+        let c = chunks[i]
+        let parts: Vec<str> = []
+        if cache.lookup(c.file_path) is .Some(prev) {
+            parts = prev.clone()
+        } else {
+            let file = std.path.file_name(c.file_path) ?? ""
+            let dot = file.rfind(".") ?? file.len()
+            let raw_stem = if dot == 0 { file.clone() } else { file[0..dot].clone() }
+            for p in text_split_identifier(raw_stem) { parts.push(p.clone()) }
+            let parent = std.path.file_name(std.path.parent(c.file_path) ?? "") ?? ""
+            if parent != "." && parent != "/" && parent != ".." {
+                for p in text_split_identifier(parent) { parts.push(p.clone()) }
+            }
+            cache.insert(c.file_path.clone(), parts.clone())
+        }
+        let n = search_count_keyword_matches(keywords, parts)
+        if n > 0 {
+            let ratio = n.to_f64() / keywords.len().to_f64()
+            if ratio >= 0.1 { scores[i] += boost * ratio }
+        }
+    }
+}
+
+fn search_boost_embedded(chunks: [Chunk], mut scores: [f64], eligible: [bool], query: str, peak: f64) {
+    let names: Set<str> = Set.new()
+    if search_compile(SEARCH_EMBEDDED_SYMBOL_PATTERN) is .Some(rx) {
+        let spans = regex.find_all(rx, query)
+        for i in 0..spans.len() {
+            let span = spans[i]
+            let _ = names.insert(query[span.lo..span.hi].clone())
+        }
+    }
+    if names.len() == 0 { return }
+
+    let patterns: Vec<SearchDefinitionRegexes> = []
+    for name in names.items_view() {
+        if search_definition_regexes(name.clone()) is .Some(pair) { patterns.push(move pair) }
+    }
+    let boost_unit = peak * 3.0 * 0.5
+    for i in 0..scores.len() {
+        if scores[i] == 0.0 { continue }
+        if search_definition_tier(chunks[i], names, patterns, boost_unit) is .Some(tier) {
+            scores[i] += tier
+        }
+    }
+    let symbols_lower: Set<str> = Set.new()
+    for name in names.items_view() { let _ = symbols_lower.insert(name.lower()) }
+    for i in 0..chunks.len() {
+        if !eligible[i] || scores[i] != 0.0 { continue }
+        let stem = search_file_stem(chunks[i].file_path)
+        let stem_norm = stem.replace("_", "")
+        let matched = false
+        for sym in symbols_lower.items_view() {
+            if stem == sym || stem_norm == sym ||
+                (stem.len() >= 4 && sym.starts_with(stem)) ||
+                (stem_norm.len() >= 4 && sym.starts_with(stem_norm)) {
+                matched = true
+                break
+            }
+        }
+        if !matched { continue }
+        if search_definition_tier(chunks[i], names, patterns, boost_unit) is .Some(tier) {
+            scores[i] = tier
+        }
+    }
+}
+
+fn search_coherence(chunks: [Chunk], mut scores: [f64]) {
+    let sums = std.Map.new<str, f64>()
+    let best = std.Map.new<str, u64>()
+    let peak = search_peak(scores)
+    if peak == 0.0 { return }
+    for i in 0..scores.len() {
+        if scores[i] <= 0.0 { continue }
+        let p = chunks[i].file_path
+        let total = sums.lookup(p) ?? 0.0
+        sums.insert(p.clone(), total + scores[i])
+        let prev = best.lookup(p) ?? i
+        if total == 0.0 || scores[i] > scores[prev] { best.insert(p.clone(), i) }
+    }
+    let max_sum = search_peak(sums.values_view())
+    for i in best.values_view() {
+        let total = sums.lookup(chunks[i].file_path) ?? 0.0
+        scores[i] += peak * 0.2 * total / max_sum
+    }
+}
+
+fn search_boost(chunks: [Chunk], mut scores: [f64], eligible: [bool], query: str, terms: [str]) {
+    search_coherence(chunks, mut scores)
+    let peak = search_peak(scores)
+    if peak <= 0.0 { return }
+    if search_is_symbol_query(query) {
+        search_boost_symbol(chunks, mut scores, eligible, query, peak)
+    } else {
+        search_boost_stems(chunks, mut scores, query, peak)
+        search_boost_embedded(chunks, mut scores, eligible, query, peak)
+    }
+    if terms.len() == 0 { return }
+    let files = std.Map.new<str, f64>()
+    for i in 0..scores.len() {
+        if scores[i] > 0.0 { files.insert(chunks[i].file_path.clone(), 0.0) }
+    }
+    let counts = Vec.filled<u64>(scores.len(), 0)
+    for i in 0..scores.len() {
+        if !eligible[i] { continue }
+        let c = chunks[i]
+        let .Some(prev) = files.lookup(c.file_path) else { continue }
+        counts[i] = search_hits(terms, c.content)
+        if counts[i] == 0 { continue }
+        let val = if scores[i] > 0.0 { scores[i] } else { 0.001 }
+        if val > prev { files.insert(c.file_path.clone(), val) }
+    }
+    for i in 0..scores.len() {
+        if counts[i] == 0 { continue }
+        let c = chunks[i]
+        let high = files.lookup(c.file_path) ?? 0.0
+        let n = counts[i].to_f64()
+        let gain = 1.0 + 0.3 * n
+        scores[i] = if scores[i] > 0.0 { scores[i] * gain } else { high * (0.8 + 0.2 * n) }
+        if counts[i] >= 2 && scores[i] < high * gain {
+            for line in c.content.lines() {
+                if search_hits(terms, text_definition_name(line)) >= 2 { scores[i] = high * gain; break }
+            }
+        }
+    }
+}
+
+fn search_graph_primary(chunks: [Chunk], scores: [f64], eligible: [bool], mapping: Map<str, Vec<u64>>, g: DependencyGraph, path: str) -> Option<u64> {
+    let .Some(indices) = mapping.lookup(path) else { return .None }
+    let eligible_indices: Vec<u64> = []
+    for idx in indices {
+        if idx < chunks.len() && eligible[idx] { eligible_indices.push(idx) }
+    }
+    let has_existing = false
+    let primary: u64 = 0
+    let primary_score: f64 = 0.0
+    for idx in eligible_indices {
+        if scores[idx] == 0.0 { continue }
+        if !has_existing || scores[idx] > primary_score || (scores[idx] == primary_score && idx < primary) {
+            has_existing = true
+            primary = idx
+            primary_score = scores[idx]
+        }
+    }
+    if has_existing { return .Some(primary) }
+
+    if g.files.get_view(path) is .Some(node) {
+        let has_def = false
+        let def_idx: u64 = 0
+        let def_line: u64 = 0
+        for idx in eligible_indices {
+            if chunks[idx].is_test { continue }
+            let covered = false
+            for sym in node.symbols {
+                if sym.line >= chunks[idx].start_line && sym.line <= chunks[idx].end_line {
+                    covered = true
+                    break
+                }
+            }
+            if !covered { continue }
+            let line = chunks[idx].start_line
+            if !has_def || line < def_line || (line == def_line && idx < def_idx) {
+                has_def = true
+                def_idx = idx
+                def_line = line
+            }
+        }
+        if has_def { return .Some(def_idx) }
+    }
+    .None
+}
+
+pub fn search_graph_boost(chunks: [Chunk], mut scores: [f64], eligible: [bool], g: DependencyGraph) {
+    let max_score = search_peak(scores)
+    if max_score <= 0.0 { return }
+    let top_files: Vec<str> = []
+    for i in 0..scores.len() {
+        if scores[i] >= max_score * 0.5 { top_files.push(chunks[i].file_path.clone()) }
+    }
+    let mapping = std.Map.new<str, Vec<u64>>()
+    for i in 0..chunks.len() {
+        let p = chunks[i].file_path
+        let items = mapping.remove(p) ?? []
+        items.push(i)
+        mapping.insert(p.clone(), move items)
+    }
+    let boost = max_score * 0.3
+    let additions = std.Map.new<u64, f64>()
+    for top_fp in top_files {
+        if g.files.get_view(top_fp) is .Some(node) {
+            for dep in node.depends_on {
+                let .Some(idx) = search_graph_primary(chunks, scores, eligible, mapping, g, dep) else { continue }
+                let value = boost * 0.5
+                let prev = additions.lookup(idx) ?? 0.0
+                if value > prev { additions.insert(idx, value) }
+            }
+        }
+        if g.reverse.get_view(top_fp) is .Some(paths) {
+            for dep in paths.view_of() {
+                let .Some(idx) = search_graph_primary(chunks, scores, eligible, mapping, g, dep) else { continue }
+                let value = boost * 0.3
+                let prev = additions.lookup(idx) ?? 0.0
+                if value > prev { additions.insert(idx, value) }
+            }
+        }
+    }
+    for idx in additions.keys_view() {
+        let value = additions.lookup(idx) ?? 0.0
+        if scores[idx] == 0.0 { scores[idx] = value }
+    }
+}
+
+fn search_rerank(chunks: [Chunk], scores: [f64], query: str) -> Vec<SearchScore> {
+    let tests = false
+    for word in search_words(query.lower().replace("_", " ")) {
+        if " test tests testing spec assert fixture mock ".contains(" $word ") { tests = true }
+    }
+    let ranked: Vec<SearchScore> = []
+    for i in 0..scores.len() {
+        if scores[i] <= 0.0 { continue }
+        let score = scores[i] * search_path_penalty(chunks[i].file_path)
+        if chunks[i].is_test && !tests { score *= 0.3 }
+        ranked.push(SearchScore { id: i, score: score })
+    }
+    ranked.sort_by(search_order)
+    let decay = std.Map.new<str, f64>()
+    for i in 0..ranked.len() {
+        let p = chunks[ranked[i].id].file_path
+        let scale = decay.lookup(p) ?? 1.0
+        ranked[i].score *= scale
+        decay.insert(p.clone(), scale * 0.5)
+    }
+    ranked.sort_by(search_order)
+    ranked
+}
+
+fn search_test_chunk(content: str, path: str, line: u64, is_test: bool) -> Chunk {
+    Chunk { symbols: [], content: content.clone(), file_path: path.clone(), start_line: line, end_line: line, language: .None, scope: .None, is_test: is_test }
+}
+
+test "search reciprocal rank resolves ties by chunk id" {
+    let rows: Vec<SearchScore> = [SearchScore { id: 1, score: 0.5 }, SearchScore { id: 0, score: 0.5 }]
+    let scores = Vec.filled<f64>(2, 0.0)
+    search_fuse(mut scores, mut rows, 1.0, 2)
+    assert scores[0] == 1.0 / 61.0 && scores[1] == 1.0 / 62.0
+    assert search_alpha("foo_bar") == 0.3 && search_alpha("where are files") == 0.7
+    assert search_path_penalty("tests/foo.py") == 0.3
+}
+
+test "search symbol and embedded expansion check masks before inserting" {
+    let chunks = [
+        search_test_chunk("use other::MySymbol;", "seed.rs", 1, false),
+        search_test_chunk("pub struct MySymbol;", "my_symbol.rs", 1, false),
+    ]
+    for query in ["MySymbol", "find MySymbol implementation"] {
+        for allowed in [true, false] {
+            let scores = Vec.filled<f64>(2, 0.0)
+            scores[0] = 1.0
+            search_boost(chunks, mut scores, [true, allowed], query, [])
+            assert (scores[1] > 0.0) == allowed
+        }
+        let scores = Vec.filled<f64>(2, 0.0)
+        scores[0] = 1.0
+        search_boost(chunks, mut scores, [true, true], query, [])
+        assert scores[1] > 0.0
+    }
+}
+
+test "search definition regexes match general and sql but not calls" {
+    let .Some(pair) = search_definition_regexes("MySymbol") else { assert false; return }
+    assert regex.is_match(pair.general, "pub struct MySymbol;")
+    assert regex.is_match(pair.sql, "create table MySymbol (id int)")
+    assert !regex.is_match(pair.general, "MySymbol()")
+    assert !regex.is_match(pair.general, "struct MySymbolExtra;")
+    assert regex.is_match(pair.general, "data class MySymbol {")
+    assert search_is_symbol_query("Foo::bar")
+    assert search_extract_symbol_name("Foo::bar") == "bar"
+    assert search_stem_matches("users", "user") && search_stem_matches("userss", "user")
+}
+
+test "search java annotation declaration is a definition" {
+    let .Some(pair) = search_definition_regexes("SerializedName") else { assert false; return }
+    assert regex.is_match(pair.general, "public @interface SerializedName {")
+    assert !regex.is_match(pair.general, r#"@SerializedName("id") String id;"#)
+}
+
+test "search file coherence is stable for ties and insertion order" {
+    let chunks = [
+        search_test_chunk("fn run() {}", "same.rs", 1, false),
+        search_test_chunk("fn run() {}", "same.rs", 1, false),
+        search_test_chunk("fn run() {}", "same.rs", 1, false),
+    ]
+    let a = Vec.filled<f64>(3, 0.0)
+    a[0] = 1.0
+    a[1] = 1.0
+    a[2] = 0.1
+    let b = Vec.filled<f64>(3, 0.0)
+    b[2] = 0.1
+    b[1] = 1.0
+    b[0] = 1.0
+    search_coherence(chunks, mut a)
+    search_coherence(chunks, mut b)
+    assert a[0] == b[0] && a[1] == b[1] && a[2] == b[2]
+    assert a[0] > a[1]
+}
+
+test "search graph boost selects eligible primary definitions in both directions" {
+    for reverse in [false, true] {
+        let files = std.Map.new<str, GraphFile>()
+        let seed_deps: Vec<str> = if reverse { [] } else { ["src/neighbor.rs"] }
+        let neighbor_deps: Vec<str> = if reverse { ["src/seed.rs"] } else { [] }
+        files.insert("src/seed.rs", GraphFile {
+            symbols: [GraphSymbol { name: "Seed", kind: "struct", line: 1 }],
+            raw_imports: [], depends_on: move seed_deps, package_name: .None
+        })
+        files.insert("src/neighbor.rs", GraphFile {
+            symbols: [
+                GraphSymbol { name: "test_target", kind: "function", line: 2 },
+                GraphSymbol { name: "Target", kind: "struct", line: 3 },
+                GraphSymbol { name: "alternate", kind: "function", line: 4 },
+            ],
+            raw_imports: [], depends_on: move neighbor_deps, package_name: .None
+        })
+        let reverse_map = std.Map.new<str, Vec<str>>()
+        if reverse {
+            reverse_map.insert("src/seed.rs", ["src/neighbor.rs"])
+        } else {
+            reverse_map.insert("src/neighbor.rs", ["src/seed.rs"])
+        }
+        let graph = DependencyGraph { files: move files, reverse: move reverse_map }
+        let chunks = [
+            search_test_chunk("pub struct Seed;", "src/seed.rs", 1, false),
+            search_test_chunk("use std::io;", "src/neighbor.rs", 1, false),
+            search_test_chunk("fn test_target() {}", "src/neighbor.rs", 2, true),
+            search_test_chunk("pub struct Target;", "src/neighbor.rs", 3, false),
+            search_test_chunk("fn alternate() {}", "src/neighbor.rs", 4, false),
+        ]
+        for allowed in [true, false] {
+            let scores = Vec.filled<f64>(5, 0.0)
+            scores[0] = 1.0
+            search_graph_boost(chunks, mut scores, [true, true, true, true, allowed], graph)
+            let want: f64 = if reverse { 0.09 } else { 0.15 }
+            assert (scores[3] - want).abs() < 1e-12
+            assert (scores[0] - 1.0).abs() < 1e-12
+        }
+        let scores = Vec.filled<f64>(5, 0.0)
+        scores[0] = 1.0
+        search_graph_boost(chunks, mut scores, [true, true, true, false, false], graph)
+        assert scores[0] == 1.0 && scores[1] == 0.0 && scores[2] == 0.0 && scores[3] == 0.0 && scores[4] == 0.0
+        let existing = Vec.filled<f64>(5, 0.0)
+        existing[0] = 1.0
+        existing[4] = 0.1
+        search_graph_boost(chunks, mut existing, [true, true, true, true, true], graph)
+        assert existing[0] == 1.0 && existing[4] == 0.1 && existing[3] == 0.0
+    }
+}
