@@ -54,6 +54,172 @@
           ]
         }
       ]
+    },
+    "107": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/adapters.py",
+          "symbol": "HTTPAdapter.__init__",
+          "declaration": 201,
+          "required": [
+            211,
+            221
+          ]
+        },
+        {
+          "path": "src/requests/adapters.py",
+          "symbol": "HTTPAdapter.init_poolmanager",
+          "declaration": 239,
+          "required": [
+            262
+          ]
+        }
+      ]
+    },
+    "109": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/utils.py",
+          "symbol": "guess_json_utf",
+          "declaration": 1008,
+          "required": [
+            1022,
+            1026,
+            1028
+          ]
+        }
+      ]
+    },
+    "110": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/utils.py",
+          "symbol": "get_netrc_auth",
+          "declaration": 231,
+          "required": [
+            267,
+            271
+          ]
+        }
+      ]
+    },
+    "111": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/structures.py",
+          "symbol": "CaseInsensitiveDict.__setitem__",
+          "declaration": 59,
+          "required": [
+            62
+          ]
+        },
+        {
+          "path": "src/requests/structures.py",
+          "symbol": "CaseInsensitiveDict.__getitem__",
+          "declaration": 64,
+          "required": [
+            65
+          ]
+        }
+      ]
+    },
+    "112": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/status_codes.py",
+          "symbol": "_init",
+          "declaration": 109,
+          "required": [
+            112,
+            114
+          ]
+        }
+      ]
+    },
+    "115": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/hooks.py",
+          "symbol": "dispatch_hook",
+          "declaration": 32,
+          "required": [
+            44,
+            45
+          ]
+        }
+      ]
+    },
+    "116": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/adapters.py",
+          "symbol": "HTTPAdapter.cert_verify",
+          "declaration": 307,
+          "required": [
+            337,
+            340,
+            350
+          ]
+        }
+      ]
+    },
+    "117": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/help.py",
+          "symbol": "info",
+          "declaration": 67,
+          "required": [
+            71,
+            80,
+            121
+          ]
+        }
+      ]
+    },
+    "118": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/adapters.py",
+          "symbol": "HTTPAdapter.send",
+          "declaration": 634,
+          "required": [
+            741,
+            742
+          ]
+        },
+        {
+          "path": "src/requests/exceptions.py",
+          "symbol": "ReadTimeout",
+          "declaration": 98,
+          "required": [
+            98
+          ]
+        }
+      ]
+    },
+    "120": {
+      "repo": "requests",
+      "targets": [
+        {
+          "path": "src/requests/cookies.py",
+          "symbol": "RequestsCookieJar._find_no_duplicates",
+          "declaration": 423,
+          "required": [
+            442,
+            444
+          ]
+        }
+      ]
     }
   },
   "7e347144575b042e329f09a3d14110197f6d293a": {
@@ -104,6 +270,227 @@
       "repo": "cobra",
       "targets": [],
       "file_only": true
+    },
+    "129": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "args.go",
+          "symbol": "cobra.MinimumNArgs",
+          "declaration": 87,
+          "required": [
+            89,
+            90
+          ]
+        },
+        {
+          "path": "args.go",
+          "symbol": "cobra.MaximumNArgs",
+          "declaration": 97,
+          "required": [
+            99,
+            100
+          ]
+        },
+        {
+          "path": "args.go",
+          "symbol": "cobra.ExactArgs",
+          "declaration": 107,
+          "required": [
+            109,
+            110
+          ]
+        },
+        {
+          "path": "args.go",
+          "symbol": "cobra.RangeArgs",
+          "declaration": 117,
+          "required": [
+            119,
+            120
+          ]
+        }
+      ]
+    },
+    "130": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "doc/md_docs.go",
+          "symbol": "doc.GenMarkdownCustom",
+          "declaration": 57,
+          "required": [
+            64,
+            80
+          ]
+        },
+        {
+          "path": "doc/md_docs.go",
+          "symbol": "doc.GenMarkdownTreeCustom",
+          "declaration": 133,
+          "required": [
+            138,
+            154
+          ]
+        }
+      ]
+    },
+    "131": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "doc/yaml_docs.go",
+          "symbol": "doc.GenYamlCustom",
+          "declaration": 93,
+          "required": [
+            137,
+            143
+          ]
+        },
+        {
+          "path": "doc/yaml_docs.go",
+          "symbol": "doc.GenYamlTreeCustom",
+          "declaration": 60,
+          "required": [
+            65,
+            81
+          ]
+        }
+      ]
+    },
+    "133": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "powershell_completions.go",
+          "symbol": "cobra.genPowerShellComp",
+          "declaration": 28,
+          "required": [
+            38
+          ]
+        },
+        {
+          "path": "powershell_completions.go",
+          "symbol": "cobra.Command.genPowerShellCompletion",
+          "declaration": 313,
+          "required": [
+            315
+          ]
+        }
+      ]
+    },
+    "134": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "fish_completions.go",
+          "symbol": "cobra.genFishComp",
+          "declaration": 25,
+          "required": [
+            36
+          ]
+        },
+        {
+          "path": "fish_completions.go",
+          "symbol": "cobra.Command.GenFishCompletion",
+          "declaration": 276,
+          "required": [
+            278
+          ]
+        }
+      ]
+    },
+    "135": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "flag_groups.go",
+          "symbol": "cobra.Command.MarkFlagsRequiredTogether",
+          "declaration": 33,
+          "required": [
+            40
+          ]
+        },
+        {
+          "path": "flag_groups.go",
+          "symbol": "cobra.validateRequiredFlagGroups",
+          "declaration": 144,
+          "required": [
+            155,
+            161
+          ]
+        }
+      ]
+    },
+    "136": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "command.go",
+          "symbol": "cobra.Command.execute",
+          "declaration": 905,
+          "required": [
+            986,
+            993
+          ]
+        }
+      ]
+    },
+    "137": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "shell_completions.go",
+          "symbol": "cobra.MarkFlagFilename",
+          "declaration": 67,
+          "required": [
+            68
+          ]
+        }
+      ]
+    },
+    "138": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "command_win.go",
+          "symbol": "cobra.preExecHook",
+          "declaration": 30,
+          "required": [
+            31,
+            32
+          ]
+        }
+      ]
+    },
+    "139": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "completions.go",
+          "symbol": "cobra.CompDebug",
+          "declaration": 955,
+          "required": [
+            960,
+            962,
+            966
+          ]
+        }
+      ]
+    },
+    "140": {
+      "repo": "cobra",
+      "targets": [
+        {
+          "path": "command.go",
+          "symbol": "cobra.Command.execute",
+          "declaration": 905,
+          "required": [
+            910,
+            911
+          ]
+        }
+      ]
     }
   },
   "599b8d288c51ce2b395bbeb27f2f6f53bef2fbc9": {
@@ -160,6 +547,169 @@
             8,
             9,
             10
+          ]
+        }
+      ]
+    },
+    "147": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/middleware/persist.ts",
+          "symbol": "persist.persistImpl.setItem",
+          "declaration": 210,
+          "required": [
+            212
+          ]
+        },
+        {
+          "path": "src/middleware/persist.ts",
+          "symbol": "persist.createJSONStorage.persistStorage.setItem",
+          "declaration": 56,
+          "required": [
+            57
+          ]
+        }
+      ]
+    },
+    "148": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/middleware/persist.ts",
+          "symbol": "persist.persistImpl.hydrate",
+          "declaration": 242,
+          "required": [
+            264,
+            267
+          ]
+        }
+      ]
+    },
+    "149": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/middleware/devtools.ts",
+          "symbol": "devtools.devtoolsImpl",
+          "declaration": 237,
+          "required": [
+            253,
+            329
+          ]
+        },
+        {
+          "path": "src/middleware/devtools.ts",
+          "symbol": "devtools.extractConnectionInformation",
+          "declaration": 176,
+          "required": [
+            197
+          ]
+        }
+      ]
+    },
+    "151": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/middleware/immer.ts",
+          "symbol": "immer.immerImpl",
+          "declaration": 73,
+          "required": [
+            78,
+            81
+          ]
+        }
+      ]
+    },
+    "152": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/middleware/redux.ts",
+          "symbol": "redux.reduxImpl",
+          "declaration": 39,
+          "required": [
+            43
+          ]
+        }
+      ]
+    },
+    "154": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/vanilla.ts",
+          "symbol": "vanilla.createStoreImpl",
+          "declaration": 60,
+          "required": [
+            94,
+            95
+          ]
+        },
+        {
+          "path": "src/vanilla.ts",
+          "symbol": "vanilla.createStore",
+          "declaration": 99,
+          "required": [
+            100
+          ]
+        }
+      ]
+    },
+    "155": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/middleware/devtools.ts",
+          "symbol": "devtools.devtoolsImpl",
+          "declaration": 237,
+          "required": [
+            523,
+            525
+          ]
+        }
+      ]
+    },
+    "156": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/middleware/combine.ts",
+          "symbol": "combine.combine",
+          "declaration": 5,
+          "required": [
+            13,
+            14
+          ]
+        }
+      ]
+    },
+    "157": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/middleware/ssrSafe.ts",
+          "symbol": "ssrSafe.ssrSafe",
+          "declaration": 6,
+          "required": [
+            20,
+            22
+          ]
+        }
+      ]
+    },
+    "160": {
+      "repo": "zustand",
+      "targets": [
+        {
+          "path": "src/middleware/persist.ts",
+          "symbol": "persist.persistImpl",
+          "declaration": 176,
+          "required": [
+            197,
+            200,
+            201
           ]
         }
       ]
@@ -243,6 +793,200 @@
           "required": [
             106,
             149
+          ]
+        }
+      ]
+    },
+    "168": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/internal/bind/util/ISO8601Utils.java",
+          "symbol": "ISO8601Utils.parse",
+          "declaration": 151,
+          "required": [
+            157,
+            163,
+            169
+          ]
+        }
+      ]
+    },
+    "169": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/stream/JsonReader.java",
+          "symbol": "JsonReader.doPeek",
+          "declaration": 595,
+          "required": [
+            707,
+            730,
+            736
+          ]
+        }
+      ]
+    },
+    "170": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/stream/JsonWriter.java",
+          "symbol": "JsonWriter.string",
+          "declaration": 807,
+          "required": [
+            816,
+            830
+          ]
+        },
+        {
+          "path": "gson/src/main/java/com/google/gson/stream/JsonWriter.java",
+          "symbol": "JsonWriter.newline",
+          "declaration": 839,
+          "required": [
+            844,
+            846
+          ]
+        }
+      ]
+    },
+    "171": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/internal/bind/EnumTypeAdapter.java",
+          "symbol": "EnumTypeAdapter.write",
+          "declaration": 129,
+          "required": [
+            130
+          ]
+        },
+        {
+          "path": "gson/src/main/java/com/google/gson/internal/bind/EnumTypeAdapter.java",
+          "symbol": "EnumTypeAdapter.EnumTypeAdapter",
+          "declaration": 67,
+          "required": [
+            105,
+            107
+          ]
+        }
+      ]
+    },
+    "172": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/internal/Excluder.java",
+          "symbol": "Excluder.excludeField",
+          "declaration": 158,
+          "required": [
+            159,
+            160
+          ]
+        }
+      ]
+    },
+    "174": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/internal/bind/JsonTreeReader.java",
+          "symbol": "JsonTreeReader.peek",
+          "declaration": 129,
+          "required": [
+            134,
+            149
+          ]
+        },
+        {
+          "path": "gson/src/main/java/com/google/gson/internal/bind/JsonTreeReader.java",
+          "symbol": "JsonTreeReader.beginArray",
+          "declaration": 82,
+          "required": [
+            84,
+            85
+          ]
+        }
+      ]
+    },
+    "176": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/internal/ConstructorConstructor.java",
+          "symbol": "ConstructorConstructor.newCollectionConstructor",
+          "declaration": 315,
+          "required": [
+            319,
+            320
+          ]
+        },
+        {
+          "path": "gson/src/main/java/com/google/gson/internal/ConstructorConstructor.java",
+          "symbol": "ConstructorConstructor.newMapConstructor",
+          "declaration": 339,
+          "required": [
+            341,
+            342
+          ]
+        }
+      ]
+    },
+    "177": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/ReflectionAccessFilter.java",
+          "symbol": "ReflectionAccessFilter.BLOCK_ALL_JAVA.check",
+          "declaration": 146,
+          "required": [
+            147,
+            148
+          ]
+        },
+        {
+          "path": "gson/src/main/java/com/google/gson/ReflectionAccessFilter.java",
+          "symbol": "ReflectionAccessFilter.BLOCK_INACCESSIBLE_JAVA.check",
+          "declaration": 115,
+          "required": [
+            116,
+            117
+          ]
+        },
+        {
+          "path": "gson/src/main/java/com/google/gson/internal/bind/ReflectiveTypeAdapterFactory.java",
+          "symbol": "ReflectiveTypeAdapterFactory.create",
+          "declaration": 110,
+          "required": [
+            144,
+            145
+          ]
+        }
+      ]
+    },
+    "178": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/stream/JsonReader.java",
+          "symbol": "JsonReader.push",
+          "declaration": 1579,
+          "required": [
+            1581,
+            1582
+          ]
+        }
+      ]
+    },
+    "180": {
+      "repo": "gson",
+      "targets": [
+        {
+          "path": "gson/src/main/java/com/google/gson/JsonStreamParser.java",
+          "symbol": "JsonStreamParser.next",
+          "declaration": 83,
+          "required": [
+            89
           ]
         }
       ]
