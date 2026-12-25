@@ -2,7 +2,7 @@
 
 Dense `minishlab/blink-code-16M-int8` + sparse `minishlab/shimmer` (current) vs dense + BM25 (previous).
 Corpus: snapshot of this repo at a348f06 (`git archive`), so both runs index identical code.
-Reproduce: `python3 scripts/bench.py <themble-binary> <repo> docs/eval_set_100.json`.
+Historical: search benchmarks no longer use this repo, and `docs/eval_set_100.json` was removed (see git history). Current set: `docs/eval_external.json`.
 
 ## Summary
 

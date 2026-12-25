@@ -22,7 +22,7 @@ def main():
     args = p.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True)
-    queries, pins, _ = evalset.paired_set(ab.ROOT, args.repos.resolve(), "dev", out)
+    queries, pins, _ = evalset.paired_set(ab.ROOT, args.repos.resolve(), "dev")
     labels = eval_spans.load_labels()
     env = {k: v for k, v in os.environ.items() if not k.startswith("THEMBLE_")}
     env.update(

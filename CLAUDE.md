@@ -25,7 +25,7 @@ Search pipeline (the core path):
 
 Other subcommands: `tree.blood` (map with top-level symbols), `graph*.blood` (`deps` / `impact` import graph, `--dot`, `--tree`), `plan.blood` (candidate starting points with confidence), `digest.blood` (build/test/CI log compression; per-tool format detection), `pattern.blood` (`ast-grep` wrapper), `text_tokens.blood`/`stats.blood`. Git URLs passed as `path` are shallow-cloned (`remote.blood`).
 
-Retrieval quality is tracked on pinned external repos with `python3 scripts/bench.py ./themble ~/.cache/themble-eval docs/eval_external.json` (tune only on its dev split) and on this repo with `python3 scripts/bench.py ./themble . docs/eval_set_100.json`.
+Retrieval quality is tracked on pinned external repos with `python3 scripts/bench.py ./themble ~/.cache/themble-eval docs/eval_external.json` (tune only on its dev split). Never use this repo as a search benchmark corpus.
 
 ## Using themble in this repo
 

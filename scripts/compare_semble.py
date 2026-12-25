@@ -1,4 +1,4 @@
-"""Usage: python3 scripts/compare_semble.py <corpus-dir> <eval.json>. For docs/eval_external.json, <corpus-dir> is where its repos get cloned. Compares themble vs semble (both on PATH): R@1/5/10, MRR per category, latency, k=5 text output bytes."""
+"""Usage: python3 scripts/compare_semble.py <corpus-dir> <eval.json>. <corpus-dir> is where the eval repos get cloned. Compares themble vs semble (both on PATH): R@1/5/10, MRR per category, latency, k=5 text output bytes."""
 import json, subprocess, sys, time, statistics
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor

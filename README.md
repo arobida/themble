@@ -244,27 +244,32 @@ The embedder is fully static (vocab embedding lookup → mean pool → SIF weigh
 
 ## Benchmarks
 
-### Retrieval quality — 100-query benchmark (this repo)
+### Retrieval quality — 120 queries on 6 GitHub repos
 
-100 hand-labelled queries across 5 categories: exact symbol names, natural-language feature descriptions, scenarios, acronyms, and Korean queries. Default models `minishlab/blink-code-16M-int8` (dense) + `minishlab/shimmer` (sparse).
+Hand-labelled queries (exact symbols, natural-language features, scenarios) against pinned commits of [requests](https://github.com/psf/requests), [cobra](https://github.com/spf13/cobra), [zustand](https://github.com/pmndrs/zustand), [gson](https://github.com/google/gson), [fd](https://github.com/sharkdp/fd), [sinatra](https://github.com/sinatra/sinatra). Ranking is tuned only on the dev split (the first four). Default models `minishlab/blink-code-16M-int8` (dense) + `minishlab/shimmer` (sparse).
 
-| Metric | BM25 + dense (old) | Shimmer sparse + dense |
-| --- | --- | --- |
-| Recall@1 | 78% | **82%** |
-| Recall@5 | 97% | 97% |
-| Recall@10 | 99% | 99% |
-| MRR | 0.859 | **0.875** |
-| Median latency | 116 ms | 121 ms |
+| Split | n | R@1 | R@5 | R@10 | MRR |
+| --- | --- | --- | --- | --- | --- |
+| all | 120 | 78% | 96% | 98% | 0.858 |
+| dev | 80 | 79% | 95% | 99% | 0.862 |
+| holdout | 40 | 78% | 98% | 98% | 0.851 |
 
 | Category | n | R@1 | R@5 | R@10 | MRR |
 | --- | --- | --- | --- | --- | --- |
-| exact_symbol | 30 | 100% | 100% | 100% | 1.00 |
-| nl_feature | 40 | 82% | 100% | 100% | 0.90 |
-| scenario | 10 | 90% | 100% | 100% | 0.93 |
-| acronym | 10 | 60% | 100% | 100% | 0.73 |
-| korean | 10 | 40% | 70% | 90% | 0.51 |
+| exact_symbol | 36 | 100% | 100% | 100% | 1.000 |
+| nl_feature | 66 | 70% | 95% | 98% | 0.813 |
+| scenario | 18 | 67% | 89% | 94% | 0.740 |
 
-Reproduce: `python3 scripts/bench.py <themble-binary> <repo> docs/eval_set_100.json`. Query set: `docs/eval_set_100.json` · per-miss analysis: `docs/benchmark_100.md`.
+| Repo | n | R@1 | R@5 | R@10 | MRR |
+| --- | --- | --- | --- | --- | --- |
+| requests | 20 | 85% | 100% | 100% | 0.917 |
+| cobra | 20 | 90% | 100% | 100% | 0.935 |
+| zustand | 20 | 65% | 90% | 100% | 0.762 |
+| gson | 20 | 75% | 90% | 95% | 0.833 |
+| fd | 20 | 65% | 95% | 95% | 0.764 |
+| sinatra | 20 | 90% | 100% | 100% | 0.938 |
+
+Reproduce: `python3 scripts/bench.py ./themble ~/.cache/themble-eval docs/eval_external.json` (clones the repos on first run). Query set: `docs/eval_external.json`.
 
 ### Indexing and query latency by repo size
 

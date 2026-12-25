@@ -172,7 +172,7 @@ def measure(q, label, args, models):
 
 
 def run(args):
-    queries, pins, manifest = evalset.paired_set(ab.ROOT, args.repos, "dev", args.out)
+    queries, pins, manifest = evalset.paired_set(ab.ROOT, args.repos, "dev")
     labels = eval_spans.load_labels()
     expected = {(pins[q["repo"]], str(q["id"])): q["repo"] for q in queries}
     for sha, group in labels.items():

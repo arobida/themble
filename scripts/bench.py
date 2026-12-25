@@ -1,4 +1,4 @@
-"""Usage: python3 bench.py <themble-binary> <corpus-dir> <eval.json>. For docs/eval_external.json, <corpus-dir> is where its repos get cloned. Prints R@1/5/10, MRR, per-category."""
+"""Usage: python3 bench.py <themble-binary> <corpus-dir> <eval.json>. <corpus-dir> is where the eval repos get cloned. Prints R@1/5/10, MRR, per-category."""
 import json, subprocess, sys, time, statistics
 from collections import defaultdict
 from evalset import load

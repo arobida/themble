@@ -3,7 +3,6 @@
 Build each checkout with cargo build --locked --release, then pass the binaries
 and their unchanged --baseline-source / --candidate-source worktrees (default:
 this repo). Source provenance is caller-declared, not inferred from executables.
---split local always searches a shared archive of e23c3d8. Requires Python 3.12+.
 """
 
 import argparse
@@ -290,7 +289,7 @@ def save(path, value):
 
 def run(args):
     out = args.out
-    queries, pins, manifest = evalset.paired_set(ROOT, args.repos, args.split, out)
+    queries, pins, manifest = evalset.paired_set(ROOT, args.repos, args.split)
     binaries = {v: getattr(args, v).resolve(strict=True) for v in VARIANTS}
     sources = {
         v: provenance(getattr(args, v + "_source"), binaries[v], out, v)
@@ -347,7 +346,7 @@ def main():
     parser.add_argument(
         "--repos", type=Path, default=Path.home() / ".cache/themble-eval"
     )
-    parser.add_argument("--split", choices=["dev", "local", "holdout"], default="dev")
+    parser.add_argument("--split", choices=["dev", "holdout"], default="dev")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--warm-passes", type=int, default=5)
     parser.add_argument("--timeout", type=int, default=120)

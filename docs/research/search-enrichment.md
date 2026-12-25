@@ -52,7 +52,7 @@ Use identical input builders for encoding and [cache pruning](../../src/index/cr
 
 ## Reproducible evaluation
 
-Use [local queries](../eval_set_100.json) for regressions. The [loader](../../scripts/evalset.py) executes all supplied queries, so create a dev-only manifest before tuning. From the repository root with both CLIs installed:
+Use the [GitHub-repo queries](../eval_external.json) for regressions. The [loader](../../scripts/evalset.py) executes all supplied queries, so create a dev-only manifest before tuning. From the repository root with both CLIs installed:
 
 ```bash
 cargo build --release 2>&1 | themble digest

@@ -57,7 +57,7 @@ class SearchAB(unittest.TestCase):
             queries = [first] + [{"id": i} for i in range(102, 221)]
             path.write_text(json.dumps({"queries": queries}))
             with self.assertRaisesRegex(ValueError, "query IDs"):
-                ab.evalset.paired_set(self.out, self.out, "dev", self.out)
+                ab.evalset.paired_set(self.out, self.out, "dev")
 
     def test_bad_fields(self):
         for field, value in [
