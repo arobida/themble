@@ -69,16 +69,39 @@ fn search_channels(idx: CodeIndex, query: str, k: u64, langs: Vec<str>, paths: V
     results
 }
 
-fn search_filtered(idx: CodeIndex, query: str, k: u64, langs: Vec<str>, paths: Vec<str>) -> Option<Vec<SearchResult>> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    if idx.chunks.is_empty() || k == 0 { return .Some([]) }
-    let .Some(enc) = load_encoder("dense") else { return .None }
-    let dense = dense_row(enc, query)
-    let .Some(q) = load_encoder("query") else { return .None }
-    .Some(search_channels(idx, query, k, langs, paths, dense, sparse_row(q, query)))
+struct SearchQuery { dense: Vec<f32>, sparse: SparseRow }
+
+fn search_encode_dense(source: ModelSource, query: str) -> Option<Vec<f32>> needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(enc) = load_resolved(source) else { return .None }
+    .Some(dense_row(enc, query))
 }
 
-pub fn search_rank(idx: CodeIndex, query: str, k: u64) -> Vec<SearchResult> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    search_filtered(idx, query, k, [], []) ?? []
+fn search_encode_sparse(source: ModelSource, query: str) -> Option<SparseRow> needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(enc) = load_resolved(source) else { return .None }
+    .Some(sparse_row(enc, query))
+}
+
+/// Builds the index while the query is encoded, since neither needs the other.
+fn search_prepare(root: str, query: str) -> Option<(CodeIndex, SearchQuery)> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, TreeSitter } {
+    // Resolved on this thread: `Env` cannot cross a fork, and first-run downloads stay sequential.
+    let .Some(dense_source) = resolve_encoder("dense") else { return .None }
+    let .Some(sparse_source) = resolve_encoder("query") else { return .None }
+    scope {
+        let dense_task = fork { search_encode_dense(dense_source, query) }
+        let sparse_task = fork { search_encode_sparse(sparse_source, query) }
+        let idx = build_index(root, true, true)
+        let dense = std.tasks.Task.join_ok(move dense_task)
+        let sparse = std.tasks.Task.join_ok(move sparse_task)
+        let .Some(i) = move idx else { return .None }
+        let .Some(d) = move dense else { return .None }
+        let .Some(s) = move sparse else { return .None }
+        .Some((move i, SearchQuery { dense: move d, sparse: move s }))
+    }
+}
+
+fn search_filtered(idx: CodeIndex, query: str, k: u64, langs: Vec<str>, paths: Vec<str>, encoded: SearchQuery) -> Vec<SearchResult> {
+    if idx.chunks.is_empty() || k == 0 { return [] }
+    search_channels(idx, query, k, langs, paths, encoded.dense, encoded.sparse)
 }
 
 fn search_related(idx: CodeIndex, file: str, line: u64, k: u64) -> Option<Vec<SearchResult>> {

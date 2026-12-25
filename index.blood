@@ -92,13 +92,15 @@ pub fn build_index(root: str, dense: bool, sparse: bool) -> Option<CodeIndex> ne
     let vectors: Vec<Vec<f32>> = []
     let docs: Vec<SparseRow> = []
     if dense {
-        let .Some(enc) = load_encoder("dense") else { return .None }
+        let loaded: Option<m2v_bd.Encoder> = .None
         let cache = IndexCache.open(root, index_model_key(false))
         for c in chunks {
             let key = index_hash(c.content)
             if cache.row(key, false) is .Some(row) {
                 vectors.push(row.values)
             } else {
+                if loaded.is_none() { loaded = load_encoder("dense") }
+                let .Some(enc) = loaded else { return .None }
                 let v = dense_row(enc, c.content)
                 cache.add(key, index_vector([], v))
                 vectors.push(move v)
@@ -107,7 +109,7 @@ pub fn build_index(root: str, dense: bool, sparse: bool) -> Option<CodeIndex> ne
         cache.save()
     }
     if sparse {
-        let .Some(enc) = load_encoder("doc") else { return .None }
+        let loaded: Option<m2v_bd.Encoder> = .None
         let cache = IndexCache.open(root, index_model_key(true))
         for c in chunks {
             let text = index_sparse_text(c.content, c.file_path)
@@ -115,6 +117,8 @@ pub fn build_index(root: str, dense: bool, sparse: bool) -> Option<CodeIndex> ne
             if cache.row(key, true) is .Some(row) {
                 docs.push(move row)
             } else {
+                if loaded.is_none() { loaded = load_encoder("doc") }
+                let .Some(enc) = loaded else { return .None }
                 let row = sparse_row(enc, text)
                 cache.add(key, index_vector(row.indices, row.values))
                 docs.push(move row)

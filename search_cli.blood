@@ -307,7 +307,7 @@ fn search_cli_env(args: SearchCliArgs) -> Option<std.sys.EnvPatch> needs { std.s
     .Some(move patch)
 }
 
-pub fn search_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, TreeSitter } {
+pub fn search_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.tasks.Tasks, TreeSitter } {
     if a.is_empty() { return 2 }
     let cmd = a[0].clone()
     let related = cmd == "find-related"
@@ -341,8 +341,8 @@ pub fn search_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env
         return 2
     }
     let code = provide { std.sys.Env.Overlay(move patch) } {
-        let .Some(idx) = build_index(path, true, !related) else { return 1 }
         if related {
+            let .Some(idx) = build_index(path, true, false) else { return 1 }
             let lookup = search_cli_norm_file(path, raw_file)
             let .Some(results) = search_related(idx, lookup, line, args.top_k) else {
                 std.sys.Stdio.eprintln("No chunk found at $raw_file:$line.")
@@ -356,7 +356,8 @@ pub fn search_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env
             0
         } else {
             let query = args.positionals[0].clone()
-            let .Some(results) = search_filtered(idx, query, args.top_k, args.langs, args.paths) else { return 1 }
+            let .Some((idx, encoded)) = search_prepare(path, query) else { return 1 }
+            let results = search_filtered(idx, query, args.top_k, args.langs, args.paths, encoded)
             record_search(query, path, results)
             let out = if args.outline { search_cli_outline(query, results) }
                 else if args.group { search_cli_grouped(results) }

@@ -173,8 +173,8 @@ pub fn plan_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, 
     if args.is_empty() || args.len() > 2 { std.sys.Stdio.eprintln(usage); return 2 }
     let path = args.get_cloned(1) ?? "."
     let results = provide { std.sys.Env.Overlay(move patch) } {
-        let .Some(idx) = build_index(path, true, true) else { return 1 }
-        search_rank(idx, args[0], k)
+        let .Some((idx, encoded)) = search_prepare(path, args[0]) else { return 1 }
+        search_filtered(idx, args[0], k, [], [], encoded)
     }
     std.sys.Stdio.write_out(plan_report(args[0], path, k, results, json)) catch { std.sys.IoError { .. } => { return 1 } }
     0

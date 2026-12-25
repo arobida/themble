@@ -30,14 +30,36 @@ pub fn load_encoder(mode: str) -> Option<m2v_bd.Encoder> needs { std.sys.Fs, std
 }
 
 priv fn load_model(mode: str, dense: str) -> Option<m2v_bd.Encoder> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let .Some(source) = resolve_model(mode, dense) else { return .None }
+    load_resolved(source)
+}
+
+/// A resolved model: loading it needs no `Env`, so a task can do it.
+pub struct ModelSource { mode: str, name: str, tokenizer: str, model: str, config: str }
+
+pub fn resolve_encoder(mode: str) -> Option<ModelSource> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    resolve_model(mode, "minishlab/blink-code-16M-int8")
+}
+
+priv fn resolve_model(mode: str, dense: str) -> Option<ModelSource> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
     let name = if mode == "dense" { std.sys.Env.var_non_empty("THEMBLE_MODEL_PATH") ?? dense }
         else { std.sys.Env.var_non_empty("THEMBLE_SPARSE_MODEL_PATH") ?? "minishlab/shimmer" }
     try {
         let files = m2v_bd.resolve_model_files(name)?
-        let config = std.sys.Fs.read(files.config)?
-        let query = mode == "query"
+        .Some(ModelSource { mode: mode.clone(), name: name.clone(), tokenizer: files.tokenizer, model: files.model, config: files.config })
+    } catch {
+        m2v_bd.ModelError { message } => { std.sys.Stdio.eprintln("Failed to load $name: $message"); .None },
+    }
+}
+
+pub fn load_resolved(source: ModelSource) -> Option<m2v_bd.Encoder> needs { std.sys.Fs, std.sys.Stdio } {
+    let mode = source.mode
+    let name = source.name
+    let query = mode == "query"
+    try {
+        let config = std.sys.Fs.read(source.config)?
         if mode != "dense" { config = sparse_config(config, query)?.into_vec() }
-        let encoder = m2v_bd.Encoder.from_bytes(std.sys.Fs.read(files.tokenizer)?, std.sys.Fs.read(files.model)?, config, query)?
+        let encoder = m2v_bd.Encoder.from_bytes(std.sys.Fs.read(source.tokenizer)?, std.sys.Fs.read(source.model)?, config, query)?
         if (encoder is .Dense(_)) != (mode == "dense") {
             std.sys.Stdio.eprintln("Wrong model type for $mode: $name")
             return .None
