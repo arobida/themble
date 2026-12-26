@@ -15,19 +15,19 @@ pub struct GraphFile {
     pub package_name: Option<str>
 }
 
-priv fn g_kind(t: Tree, i: u64) -> str needs { TreeSitter } {
+priv fn g_kind(t: themble_grammars.Tree, i: u64) -> str needs { themble_grammars.TreeSitter } {
     let buf = Vec.filled<u8>(128, 0)
-    let n = TreeSitter.kind_name(t.lang, t.nodes[i].kind.to_u32(), mut buf)
+    let n = themble_grammars.TreeSitter.kind_name(t.lang, t.nodes[i].kind.to_u32(), mut buf)
     std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()]) ?? ""
 }
 
-priv fn g_text(t: Tree, i: u64) -> str {
+priv fn g_text(t: themble_grammars.Tree, i: u64) -> str {
     let n = t.nodes[i]
     std.text.from_utf8_slice(t.src.view_of()[n.start.to_u64()..n.end.to_u64()]) ?? ""
 }
 
-priv fn g_child(t: Tree, i: u64, field: str, kind: str) -> str needs { TreeSitter } {
-    let id = TreeSitter.field_id(t.lang, std.bytes.of_str(field))
+priv fn g_child(t: themble_grammars.Tree, i: u64, field: str, kind: str) -> str needs { themble_grammars.TreeSitter } {
+    let id = themble_grammars.TreeSitter.field_id(t.lang, std.bytes.of_str(field))
     let j = i + 1
     while j < t.nodes[i].next.to_u64() {
         if (id != 0 && t.nodes[j].field.to_u32() == id) || (!kind.is_empty() && g_kind(t, j) == kind) {
@@ -38,7 +38,7 @@ priv fn g_child(t: Tree, i: u64, field: str, kind: str) -> str needs { TreeSitte
     ""
 }
 
-priv fn g_symbol(t: Tree, i: u64, kind: str, line: u64) -> Option<GraphSymbol> needs { TreeSitter } {
+priv fn g_symbol(t: themble_grammars.Tree, i: u64, kind: str, line: u64) -> Option<GraphSymbol> needs { themble_grammars.TreeSitter } {
     if kind == "export_statement" || kind == "decorated_definition" {
         let j = i + 1
         while j < t.nodes[i].next.to_u64() {
@@ -134,7 +134,7 @@ priv fn g_named(module: str, item: str, exported: bool, mut imports: Vec<str>) {
     }
 }
 
-priv fn g_import(t: Tree, i: u64, k: str, lang: str, mut f: GraphFile) needs { TreeSitter } {
+priv fn g_import(t: themble_grammars.Tree, i: u64, k: str, lang: str, mut f: GraphFile) needs { themble_grammars.TreeSitter } {
     match k {
         "use_declaration" => g_rust_use(g_child(t, i, "argument", ""), "", g_text(t, i).starts_with("pub"), mut f.raw_imports),
         "mod_item" => {
@@ -147,10 +147,10 @@ priv fn g_import(t: Tree, i: u64, k: str, lang: str, mut f: GraphFile) needs { T
             let m = g_child(t, i, "module_name", "")
             f.raw_imports.push(m.clone())
             let j = i + 1
-            let id = TreeSitter.field_id(t.lang, std.bytes.of_str("module_name"))
+            let id = themble_grammars.TreeSitter.field_id(t.lang, std.bytes.of_str("module_name"))
             while j < t.nodes[i].next.to_u64() {
                 let n = t.nodes[j]
-                if n.flags & NAMED != 0 && n.field.to_u32() != id { g_named(m, g_text(t, j), true, mut f.raw_imports) }
+                if n.flags & themble_grammars.NAMED != 0 && n.field.to_u32() != id { g_named(m, g_text(t, j), true, mut f.raw_imports) }
                 j = n.next.to_u64()
             }
         },
@@ -202,9 +202,9 @@ priv fn g_import(t: Tree, i: u64, k: str, lang: str, mut f: GraphFile) needs { T
     }
 }
 
-pub fn graph_extract(path: str, lang: str, source: str) -> Option<GraphFile> needs { TreeSitter } {
-    let .Some(id) = grammar_for(path, lang) else { return .None }
-    let t = parse(id, std.bytes.of_str(source), [])
+pub fn graph_extract(path: str, lang: str, source: str) -> Option<GraphFile> needs { themble_grammars.TreeSitter } {
+    let .Some(id) = themble_grammars.grammar_for(path, lang) else { return .None }
+    let t = themble_grammars.parse(id, std.bytes.of_str(source), [])
     if t.nodes.is_empty() { return .None }
     let f = GraphFile { symbols: [], raw_imports: [], depends_on: [], package_name: .None }
     let line: u64 = 1
@@ -243,12 +243,4 @@ pub fn graph_extract(path: str, lang: str, source: str) -> Option<GraphFile> nee
         f.raw_imports = move keep
     }
     .Some(move f)
-}
-
-test "graph extracts grouped Rust uses and symbols" {
-    provide { TreeSitter } {
-        let .Some(f) = graph_extract("lib.rs", "rust", "pub use crate::{a::run, b::{C as D}};\npub fn work() {}") else { assert false; return }
-        assert f.raw_imports.contains("export:D=crate::b::C")
-        assert f.symbols[0].line == 2
-    }
 }

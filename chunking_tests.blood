@@ -1,12 +1,12 @@
 namespace themble
 
 test "chunking TSX and plain TypeScript" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         for (path, expr) in [("card.TSX", "<div>Hello</div>"), ("card.ts", "<string>value")] {
             let padding = std.text.repeat("x", DESIRED_CHUNK_LENGTH_CHARS)
             let source = "export function Card(value: unknown) { /*$padding*/ return $expr; }\nexport function Footer() {}\n"
-            let tree = parse(grammar_for(path, "typescript") ?? 99, std.bytes.of_str(source), [])
-            assert tree.nodes[0].flags & HAS_ERROR == 0
+            let tree = themble_grammars.parse(themble_grammars.grammar_for(path, "typescript") ?? 99, std.bytes.of_str(source), [])
+            assert tree.nodes[0].flags & themble_grammars.HAS_ERROR == 0
             let chunks = chunk_source(source, path, .Some("typescript"))
             for c in chunks { assert c.language == .Some("typescript") }
             assert chunks.len() == 2
@@ -16,7 +16,7 @@ test "chunking TSX and plain TypeScript" {
 }
 
 test "chunking Rust large" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         let body = std.text.repeat("    let x = 1;\n", 100)
         let source = "fn foo() {\n$body}\n\nfn bar() {\n$body}\n\nfn baz() {\n$body}\n"
         assert chunk_source(source, "test.rs", .Some("rust")).len() >= 2
@@ -24,7 +24,7 @@ test "chunking Rust large" {
 }
 
 test "chunking Python" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         let body = std.text.repeat("    x = 1\n", 100)
         let source = "import os\n\nclass MyClass:\n$body\ndef standalone():\n$body\n"
         let chunks = chunk_source(source, "test.py", .Some("python"))
@@ -36,13 +36,13 @@ test "chunking Python" {
 }
 
 test "chunking unknown language" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         assert chunk_source("line1\nline2\nline3\n", "test.xyz", .None).len() > 0
     }
 }
 
 test "chunking Kotlin definition boundaries" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         let body = std.text.repeat("    val x = 1\n", 80)
         let source = "class A {\n$body}\n\nclass B {\n$body}\n\nclass C {\n$body}\n"
         let chunks = chunk_source(source, "Big.kt", .Some("kotlin"))
@@ -54,7 +54,7 @@ test "chunking Kotlin definition boundaries" {
 }
 
 test "chunking scoped test helpers and standalone attributes" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         let pad = std.text.repeat("α", 1600)
         let source = "fn prod() {}\n#[cfg(test)]\nmod helpers {\nfn helper() { /* $pad */ }\n}\n#[test]\nfn check() {}\nfn live() {}\n"
         let chunks = chunk_source(source, "lib.rs", .Some("rust"))
@@ -75,7 +75,7 @@ test "chunking scoped test helpers and standalone attributes" {
 }
 
 test "chunking leading docs survive splits and merges" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         for (lang, path, first, docs, second) in [
             ("rust", "lib.rs", "fn a() {} // inline", "/// β", "#[inline]\nfn b() {}"),
             ("javascript", "lib.js", "function a() {} // inline", "/** β */", "export function b() {}"),
@@ -107,7 +107,7 @@ test "chunking leading docs survive splits and merges" {
 }
 
 test "chunking detached and module comments" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         let source = "//! module\n// Copyright 2026\nfn a() {}\n/// detached\n\nfn b() {}\n"
         let chunks = chunk_source(source, "lib.rs", .Some("rust"))
         assert chunks[0].content == source
@@ -117,7 +117,7 @@ test "chunking detached and module comments" {
 }
 
 test "chunking nested test container restores outer context" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         let pad = std.text.repeat("β", 900)
         let source = "mod outer {\n#[cfg(test)]\nmod inner { fn a() { /* $pad */ } }\nuse super::Widget;\n}\nuse outer::*;\n"
         let chunks = chunk_source(source, "lib.rs", .Some("rust"))
@@ -147,7 +147,7 @@ fn chunk_join(chunks: Vec<Chunk>) -> str {
 }
 
 test "chunking rust_tree_sitter_chunking_small" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         let source = r#"
 use std::collections::HashMap;
 
@@ -169,7 +169,7 @@ struct MyStruct {
 }
 
 test "chunking javascript_tree_sitter_chunking" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         let source = r#"
 const x = require('something');
 
@@ -192,7 +192,7 @@ class Greeter {
 }
 
 test "chunking go_tree_sitter_chunking" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         let source = r#"
 package main
 
@@ -215,7 +215,7 @@ func helper() int {
 }
 
 test "chunking kotlin_tree_sitter_chunking_small" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         let source = r#"
 package com.example
 
@@ -244,7 +244,7 @@ typealias Name = String
 }
 
 test "chunking ruby_tree_sitter_chunking" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         let source = r#"
 class Greeter
   def initialize(name)
@@ -276,7 +276,7 @@ end
 }
 
 test "chunking php_tree_sitter_chunking" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         let source = r#"<?php
 namespace App\Controller;
 
@@ -303,7 +303,7 @@ function helper() {
 }
 
 test "chunking swift_tree_sitter_chunking" {
-    provide { TreeSitter } {
+    provide { themble_grammars.TreeSitter } {
         let source = r#"
 import Foundation
 

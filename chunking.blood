@@ -55,15 +55,15 @@ fn chunking_remove_whitespace(s: str) -> str {
     out
 }
 
-fn chunking_kind(lang: u32, kind: u16) -> str needs { TreeSitter } {
+fn chunking_kind(lang: u32, kind: u16) -> str needs { themble_grammars.TreeSitter } {
     let buf = Vec.filled<u8>(128, 0)
-    let n = TreeSitter.kind_name(lang, kind.to_u32(), mut buf)
+    let n = themble_grammars.TreeSitter.kind_name(lang, kind.to_u32(), mut buf)
     std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])
 }
 
-fn chunking_field(tree: Tree, node: u64, name: str) -> Option<u64> needs { TreeSitter } {
+fn chunking_field(tree: themble_grammars.Tree, node: u64, name: str) -> Option<u64> needs { themble_grammars.TreeSitter } {
     let bytes = std.bytes.of_str(name)
-    let id = TreeSitter.field_id(tree.lang, bytes)
+    let id = themble_grammars.TreeSitter.field_id(tree.lang, bytes)
     if id == 0 { return .None }
     let i = node + 1
     while i < tree.nodes[node].next.to_u64() {
@@ -73,16 +73,16 @@ fn chunking_field(tree: Tree, node: u64, name: str) -> Option<u64> needs { TreeS
     .None
 }
 
-fn chunking_first_named_child(tree: Tree, node: u64) -> Option<u64> {
+fn chunking_first_named_child(tree: themble_grammars.Tree, node: u64) -> Option<u64> {
     let i = node + 1
     while i < tree.nodes[node].next.to_u64() {
-        if tree.nodes[i].flags & NAMED != 0 { return .Some(i) }
+        if tree.nodes[i].flags & themble_grammars.NAMED != 0 { return .Some(i) }
         i = tree.nodes[i].next.to_u64()
     }
     .None
 }
 
-fn chunking_name_node(tree: Tree, node: u64) -> Option<u64> needs { TreeSitter } {
+fn chunking_name_node(tree: themble_grammars.Tree, node: u64) -> Option<u64> needs { themble_grammars.TreeSitter } {
     if chunking_field(tree, node, "name") is .Some(n) { return .Some(n) }
     if chunking_field(tree, node, "type") is .Some(t) { return .Some(t) }
     let .Some(c) = chunking_first_named_child(tree, node) else { return .None }
@@ -161,7 +161,7 @@ fn chunking_leading_doc(source: str, start: u64, end: u64) -> bool {
         && !text.contains("@preserve")
 }
 
-fn chunking_collect(tree: Tree, parent: u64, source: str, language: str, scope: Option<str>, inherited_test: bool, mut out: Vec<ChunkBoundary>) needs { TreeSitter } {
+fn chunking_collect(tree: themble_grammars.Tree, parent: u64, source: str, language: str, scope: Option<str>, inherited_test: bool, mut out: Vec<ChunkBoundary>) needs { themble_grammars.TreeSitter } {
     let attributes: Option<u64> = .None
     let docs: Vec<ByteRange> = []
     let last_end: u64 = tree.nodes[parent].start.to_u64()
@@ -170,7 +170,7 @@ fn chunking_collect(tree: Tree, parent: u64, source: str, language: str, scope: 
     while next < tree.nodes[parent].next.to_u64() {
         let child = next
         next = tree.nodes[child].next.to_u64()
-        if tree.nodes[child].flags & NAMED == 0 { continue }
+        if tree.nodes[child].flags & themble_grammars.NAMED == 0 { continue }
         let child_start = tree.nodes[child].start.to_u64()
         let child_end = tree.nodes[child].end.to_u64()
         let gap: view str = source[last_end..child_start]
@@ -259,12 +259,12 @@ fn chunking_collect(tree: Tree, parent: u64, source: str, language: str, scope: 
     }
 }
 
-fn chunking_tree_sitter(source: str, file_path: str, language: str) -> Option<Vec<ChunkBoundary>> needs { TreeSitter } {
+fn chunking_tree_sitter(source: str, file_path: str, language: str) -> Option<Vec<ChunkBoundary>> needs { themble_grammars.TreeSitter } {
     let lower = std.text.ascii_lower_str(file_path)
     let tsx = lower.ends_with(".tsx") && lower.len() > 4 && lower.byte(lower.len() - 5) != '/'
-    let .Some(lang) = grammar_for(if tsx { "x.tsx" } else { "x" }, language) else { return .None }
+    let .Some(lang) = themble_grammars.grammar_for(if tsx { "x.tsx" } else { "x" }, language) else { return .None }
     let bytes = std.bytes.of_str(source)
-    let tree = parse(lang, move bytes, [])
+    let tree = themble_grammars.parse(lang, move bytes, [])
     if tree.nodes.len() == 0 { return .None }
     let boundaries: Vec<ChunkBoundary> = []
     chunking_collect(tree, 0, source, language, .None, false, mut boundaries)
@@ -325,7 +325,7 @@ fn chunking_lines(source: str) -> Vec<ChunkBoundary> {
     chunking_merge(move lines)
 }
 
-pub fn chunk_source(source: str, file_path: str, language: Option<str>) -> Vec<Chunk> needs { TreeSitter } {
+pub fn chunk_source(source: str, file_path: str, language: Option<str>) -> Vec<Chunk> needs { themble_grammars.TreeSitter } {
     if chunking_is_blank(source) { return [] }
     let found: Option<Vec<ChunkBoundary>> = .None
     if language is .Some(lang) { found = chunking_tree_sitter(source, file_path, lang) }

@@ -1,0 +1,32 @@
+namespace themble_cli
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, themble_grammars.TreeSitter } {
+        let raw = std.os.args()
+        if raw.len() == 0 { return themble.cli_help("") }
+        let cmd = raw[0]
+        if cmd == "help" { return themble.cli_help(if raw.len() > 1 { raw[1] } else { "" }) }
+        if cmd == "-h" || cmd == "--help" { return themble.cli_help("") }
+        for i in 1..raw.len() {
+            if raw[i] == "--" { break }
+            if raw[i] == "-h" || raw[i] == "--help" { return themble.cli_help(cmd) }
+        }
+        let .Some(remote) = themble.remote_args(raw) else { return 1 }
+        defer { if remote.temp is .Some(dir) { std.sys.Fs.remove_tree(dir) ?? () } }
+        let a = remote.args
+        let .Some(env) = themble.cli_env(a) else { return 2 }
+        provide { std.sys.Env.Overlay(move env) } {
+            match cmd {
+                "find-pattern" => themble.pattern_cli(a),
+                "tree" => themble.tree_cli(a),
+                "deps" | "impact" => themble.graph_cli(a),
+                "encode" => themble.encode_cli(a),
+                "digest" => themble.digest_cli(a),
+                "search" | "find-related" => themble.search_cli(a),
+                "plan" => themble.plan_cli(a),
+                "savings" => themble.savings_cli(a),
+                _ => themble.cli_help(cmd),
+            }
+        }
+    }
+}

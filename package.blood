@@ -1,10 +1,8 @@
 Package {
     name: "themble"
-    version: "0.1.0"
-    entry: "themble.main"
-    // libbsg.a is built by tools/build-native.sh.
-    ffi: Ffi { symbols: ["bsg_*"], common: Link { libs: ["bsg"], lib_dirs: ["vendor/lib"] } }
+    version: "0.10.0"
     deps: [
+        Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.1.0" }, allow_ffi: true },
         Dep { name: "m2v_bd", source: .Git { url: "https://github.com/arobida/m2v-bd.git", tag: "v0.1.0" }, caps: [.Fs, .Env, .Process, .Scheduler] },
         Dep { name: "walk", source: .Git { url: "https://github.com/anomalyco/blood.git", tag: "v0.0.22", path: "pkg/walk" }, caps: [.Env, .Fs], allow_ffi: true },
     ]

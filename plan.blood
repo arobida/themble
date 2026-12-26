@@ -143,9 +143,8 @@ priv fn plan_report(task: str, path: str, k: u64, results: [SearchResult], json:
     out
 }
 
-pub fn plan_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, TreeSitter } {
+pub fn plan_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, themble_grammars.TreeSitter } {
     let usage = "Usage: themble plan <task> [path] [-k|--top-k N] [--include-text-files] [--json] [--model MODEL]"
-    let patch = std.sys.EnvPatch.new()
     let args: Vec<str> = []
     let k: u64 = 8
     let json = false
@@ -153,14 +152,11 @@ pub fn plan_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, 
     while i < a.len() {
         let arg = a[i]
         if arg == "--json" { json = true }
-        else if arg == "--include-text-files" { patch = patch.set("THEMBLE_INCLUDE_TEXT_FILES", "1") ?? return 2 }
+        else if arg == "--include-text-files" {}
         else if arg == "-h" || arg == "--help" { std.sys.Stdio.eprintln(usage); return 0 }
         else if arg == "--model" {
             i += 1
             if i == a.len() || a[i].is_empty() { std.sys.Stdio.eprintln(usage); return 2 }
-            if std.sys.Env.var_non_empty("THEMBLE_MODEL_PATH").is_none() {
-                patch = patch.set("THEMBLE_MODEL_PATH", a[i]) ?? return 2
-            }
         }
         else if arg == "-k" || arg == "--top-k" {
             i += 1
@@ -172,10 +168,8 @@ pub fn plan_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, 
     }
     if args.is_empty() || args.len() > 2 { std.sys.Stdio.eprintln(usage); return 2 }
     let path = args.get_cloned(1) ?? "."
-    let results = provide { std.sys.Env.Overlay(move patch) } {
-        let .Some((idx, encoded)) = search_prepare(path, args[0]) else { return 1 }
-        search_filtered(idx, args[0], k, [], [], encoded)
-    }
+    let .Some((idx, encoded)) = search_prepare(path, args[0]) else { return 1 }
+    let results = search_filtered(idx, args[0], k, [], [], encoded)
     std.sys.Stdio.write_out(plan_report(args[0], path, k, results, json)) catch { std.sys.IoError { .. } => { return 1 } }
     0
 }

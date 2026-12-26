@@ -298,8 +298,12 @@ fn search_cli_norm_file(root: str, file: str) -> str {
     out
 }
 
-fn search_cli_env(args: SearchCliArgs) -> Option<std.sys.EnvPatch> needs { std.sys.Env } {
+/// `--model` and `--include-text-files` as an environment patch, for `main` to overlay: a fetched
+/// package can't install one itself. Empty for other commands and for arguments they reject.
+pub fn cli_env(a: [str]) -> Option<std.sys.EnvPatch> needs { std.sys.Env } {
     let patch = std.sys.EnvPatch.new()
+    if a[0] != "search" && a[0] != "find-related" && a[0] != "plan" { return .Some(move patch) }
+    let .Some(args) = search_cli_parse(a, a[0] == "find-related") else { return .Some(move patch) }
     if args.include_text { patch = patch.set("THEMBLE_INCLUDE_TEXT_FILES", "1") ?? return .None }
     if !args.model.is_empty() && std.sys.Env.var_non_empty("THEMBLE_MODEL_PATH").is_none() {
         patch = patch.set("THEMBLE_MODEL_PATH", args.model) ?? return .None
@@ -307,7 +311,7 @@ fn search_cli_env(args: SearchCliArgs) -> Option<std.sys.EnvPatch> needs { std.s
     .Some(move patch)
 }
 
-pub fn search_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.tasks.Tasks, TreeSitter } {
+pub fn search_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.tasks.Tasks, themble_grammars.TreeSitter } {
     if a.is_empty() { return 2 }
     let cmd = a[0].clone()
     let related = cmd == "find-related"
@@ -336,41 +340,34 @@ pub fn search_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env
         line = n
     }
     let path = if related { args.positionals.get_cloned(2) ?? "." } else { args.positionals.get_cloned(1) ?? "." }
-    let .Some(patch) = search_cli_env(args) else {
-        std.sys.Stdio.eprintln(usage)
-        return 2
-    }
-    let code = provide { std.sys.Env.Overlay(move patch) } {
-        if related {
-            let .Some(idx) = build_index(path, true, false) else { return 1 }
-            let lookup = search_cli_norm_file(path, raw_file)
-            let .Some(results) = search_related(idx, lookup, line, args.top_k) else {
-                std.sys.Stdio.eprintln("No chunk found at $raw_file:$line.")
-                return 1
-            }
-            record_call("find_related", path, results)
-            let out = if args.json { search_cli_json(results, false) }
-                else if results.is_empty() { "No related chunks found for $raw_file:$line.\n" }
-                else { "${search_cli_format_results("Chunks related to $raw_file:$line", results)}\n" }
-            std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => { return 1 } }
-            0
-        } else {
-            let query = args.positionals[0].clone()
-            let .Some((idx, encoded)) = search_prepare(path, query) else { return 1 }
-            let results = search_filtered(idx, query, args.top_k, args.langs, args.paths, encoded)
-            record_search(query, path, results)
-            let out = if args.outline { search_cli_outline(query, results) }
-                else if args.group { search_cli_grouped(results) }
-                else if args.compact { search_cli_compact(query, results) }
-                else if args.json && args.strip { search_cli_json(results, true) }
-                else if args.json { search_cli_json(results, false) }
-                else if results.is_empty() { "No results found.\n" }
-                else { "${search_cli_format_results("Search results for: ${std.json.encode(query)}", results)}\n" }
-            std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => { return 1 } }
-            0
+    if related {
+        let .Some(idx) = build_index(path, true, false) else { return 1 }
+        let lookup = search_cli_norm_file(path, raw_file)
+        let .Some(results) = search_related(idx, lookup, line, args.top_k) else {
+            std.sys.Stdio.eprintln("No chunk found at $raw_file:$line.")
+            return 1
         }
+        record_call("find_related", path, results)
+        let out = if args.json { search_cli_json(results, false) }
+            else if results.is_empty() { "No related chunks found for $raw_file:$line.\n" }
+            else { "${search_cli_format_results("Chunks related to $raw_file:$line", results)}\n" }
+        std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => { return 1 } }
+        0
+    } else {
+        let query = args.positionals[0].clone()
+        let .Some((idx, encoded)) = search_prepare(path, query) else { return 1 }
+        let results = search_filtered(idx, query, args.top_k, args.langs, args.paths, encoded)
+        record_search(query, path, results)
+        let out = if args.outline { search_cli_outline(query, results) }
+            else if args.group { search_cli_grouped(results) }
+            else if args.compact { search_cli_compact(query, results) }
+            else if args.json && args.strip { search_cli_json(results, true) }
+            else if args.json { search_cli_json(results, false) }
+            else if results.is_empty() { "No results found.\n" }
+            else { "${search_cli_format_results("Search results for: ${std.json.encode(query)}", results)}\n" }
+        std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => { return 1 } }
+        0
     }
-    code
 }
 
 test "search cli parses aliases, paths and options" {

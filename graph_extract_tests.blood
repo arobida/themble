@@ -1,0 +1,9 @@
+namespace themble
+
+test "graph extracts grouped Rust uses and symbols" {
+    provide { themble_grammars.TreeSitter } {
+        let .Some(f) = graph_extract("lib.rs", "rust", "pub use crate::{a::run, b::{C as D}};\npub fn work() {}") else { assert false; return }
+        assert f.raw_imports.contains("export:D=crate::b::C")
+        assert f.symbols[0].line == 2
+    }
+}

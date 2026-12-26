@@ -101,7 +101,7 @@ priv fn g_render(g: DependencyGraph, p: str, reverse: bool, json: bool, dot: boo
     .Some(move out)
 }
 
-pub fn graph_cli(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, TreeSitter } {
+pub fn graph_cli(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, themble_grammars.TreeSitter } {
     let json = false
     let dot = false
     let tree = false
@@ -133,7 +133,7 @@ pub fn graph_cli(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, TreeSitter }
     let files: Map<str, GraphFile> = Map.new()
     for p in paths {
         let .Some(lang) = language_for_path(p) else { continue }
-        if grammar_for(p, lang).is_none() { continue }
+        if themble_grammars.grammar_for(p, lang).is_none() { continue }
         let source = std.sys.Fs.read_text(std.path.join(root, p)) ?? { continue }
         if graph_extract(p, lang, source) is .Some(f) { files.insert(p.clone(), move f) }
     }
@@ -144,20 +144,4 @@ pub fn graph_cli(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, TreeSitter }
     }
     std.sys.Stdio.write_out(out) ?? { return 1 }
     0
-}
-
-test "graph CLI renders cycles, depth limits, JSON, DOT and missing files" {
-    provide { TreeSitter } {
-        let files: Map<str, GraphFile> = Map.new()
-        let .Some(a) = graph_extract("a.py", "python", "import b") else { assert false; return }
-        let .Some(b) = graph_extract("b.py", "python", "import a") else { assert false; return }
-        files.insert("a.py", move a)
-        files.insert("b.py", move b)
-        let g = graph_resolve(move files)
-        assert g_render(g, "a.py", false, false, false, true, 3) == .Some("a.py\n└── b.py\n    └── a.py  (cycle)\n")
-        assert g_render(g, "a.py", true, false, false, true, 1) == .Some("a.py\n└── b.py  …\n")
-        assert g_render(g, "a.py", true, true, false, false, 1) == .Some("[\"b.py\"]\n")
-        assert g_dot(g, "a.py", true).contains("\"b.py\" -> \"a.py\"")
-        assert g_render(g, "missing", false, false, false, false, 1).is_none()
-    }
 }

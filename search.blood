@@ -82,7 +82,7 @@ fn search_encode_sparse(source: ModelSource, query: str) -> Option<SparseRow> ne
 }
 
 /// Builds the index while the query is encoded, since neither needs the other.
-fn search_prepare(root: str, query: str) -> Option<(CodeIndex, SearchQuery)> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, TreeSitter } {
+fn search_prepare(root: str, query: str) -> Option<(CodeIndex, SearchQuery)> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, themble_grammars.TreeSitter } {
     // Resolved on this thread: `Env` cannot cross a fork, and first-run downloads stay sequential.
     let .Some(dense_source) = resolve_encoder("dense") else { return .None }
     let .Some(sparse_source) = resolve_encoder("query") else { return .None }

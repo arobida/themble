@@ -147,7 +147,7 @@ set -o pipefail
 blood check 2>&1 | ./themble digest
 blood lint 2>&1 | ./themble digest
 blood test 2>&1 | ./themble digest
-blood build --release -o themble
+blood build themble_cli.main --release -o themble
 python3 tools/smoke.py
 (cd scripts && python3 -m unittest)
 ```

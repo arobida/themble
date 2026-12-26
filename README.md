@@ -4,7 +4,7 @@
 
 <div align="center">
 
-<p> <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a> <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-0.0.22-crimson.svg" alt="Blood"></a> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-blue.svg" alt="Platform"> <a href="#benchmarks"><img src="https://img.shields.io/badge/agent%20tokens-up%20to%20--99%25-brightgreen.svg" alt="Token savings"></a> <a href="./README.ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-README.ko.md-blue.svg" alt="한국어"></a> </p>
+<p> <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a> <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-0.0.23-crimson.svg" alt="Blood"></a> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-blue.svg" alt="Platform"> <a href="#benchmarks"><img src="https://img.shields.io/badge/agent%20tokens-up%20to%20--99%25-brightgreen.svg" alt="Token savings"></a> <a href="./README.ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-README.ko.md-blue.svg" alt="한국어"></a> </p>
 
 <p> <a href="#quickstart">Quickstart</a> • <a href="#search">Search</a> • <a href="#tree">Tree</a> • <a href="#digest">Digest</a> • <a href="#dependency-graph">Deps / Impact</a> • <a href="#how-it-works">How it works</a> • <a href="#benchmarks">Benchmarks</a> </p>
 
@@ -14,16 +14,28 @@
 
 ## Quickstart
 
-Build with Blood 0.0.22, a C compiler, `ar`, and `curl`:
+Build with Blood 0.0.23 and Clang 16+ (`curl` fetches the models at runtime):
 
 ```bash
 git clone https://github.com/arobida/themble.git && cd themble
 blood pkg fetch
-./tools/build-native.sh
-blood build --release -o themble
+blood build themble_cli.main --release -o themble
 ```
 
 Put `./themble` on your `PATH`. On first run, the default embedding model `minishlab/blink-code-16M-int8` and sparse model `minishlab/shimmer` are downloaded from HuggingFace via `curl`.
+
+To use themble as a Blood library, add it to your `package.blood`, then run `blood pkg lock`:
+
+```blood
+    deps: [
+        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.10.0" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.1.0" }, allow_ffi: true }
+    ]
+    grants: [
+        Grant { via: ["themble", "m2v_bd"], caps: [.Env, .Fs, .Process, .Scheduler] }
+        Grant { via: ["themble", "walk"], caps: [.Env, .Fs], allow_ffi: true }
+    ]
+```
 
 ```bash
 # Map the codebase (replaces ls -R)

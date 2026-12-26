@@ -1,0 +1,8 @@
+Package {
+    name: "themble_cli"
+    entry: "themble_cli.main"
+    deps: [
+        Dep { name: "themble", caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.1.0" }, allow_ffi: true }
+    ]
+}

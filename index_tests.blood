@@ -1,0 +1,21 @@
+namespace themble
+
+test "structural index refreshes edits, skips invalid UTF-8 and leaves channels empty" {
+    provide { std.sys.Host, themble_grammars.TreeSitter } {
+        let temp = std.r#test.TempDir.with_prefix("index")?
+        defer temp.close_quiet()
+        let root = temp.join("src")?
+        std.sys.Fs.make_dir_all(root)?
+        let env = std.sys.EnvPatch.new().set("THEMBLE_CACHE_DIR", temp.path())?
+        provide { std.sys.Env.Overlay(move env) } {
+            std.sys.Fs.write("$root/bad.rs", [255])?
+            for name in ["first", "first", "second"] {
+                std.sys.write_text("$root/lib.rs", "fn $name() {}\n")?
+                let .Some(idx) = build_index(root, false, false) else { assert false; return }
+                assert idx.chunks.len() == 1 && idx.chunks[0].content.contains(name)
+                assert idx.dense.is_empty() && idx.sparse.is_empty()
+            }
+            assert std.sys.Fs.list(temp.join("index")?)?.len() == 1
+        }
+    }
+}

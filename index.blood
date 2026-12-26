@@ -32,7 +32,7 @@ priv fn index_sparse_text(content: str, path: str) -> str {
     "$content $stem $stem ${std.text.join(dirs, " ")}"
 }
 
-pub fn scan_chunks(root: str) -> Vec<Chunk> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, TreeSitter } {
+pub fn scan_chunks(root: str) -> Vec<Chunk> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, themble_grammars.TreeSitter } {
     let chunks: Vec<Chunk> = []
     let cache = IndexCache.open(root, "parse")
     let include_text = std.sys.Env.var_non_empty("THEMBLE_INCLUDE_TEXT_FILES").is_some()
@@ -55,7 +55,7 @@ pub fn scan_chunks(root: str) -> Vec<Chunk> needs { std.sys.Fs, std.sys.Env, std
     chunks
 }
 
-pub fn scan_graph(root: str, chunks: [Chunk]) -> DependencyGraph needs { std.sys.Fs, std.sys.Env, TreeSitter } {
+pub fn scan_graph(root: str, chunks: [Chunk]) -> DependencyGraph needs { std.sys.Fs, std.sys.Env, themble_grammars.TreeSitter } {
     let cache = IndexCache.open(root, "graph")
     let files: Map<str, GraphFile> = Map.new()
     let seen: Set<str> = Set.new()
@@ -63,7 +63,7 @@ pub fn scan_graph(root: str, chunks: [Chunk]) -> DependencyGraph needs { std.sys
         let p = c.file_path
         if !seen.insert(p.clone()) { continue }
         let .Some(lang) = c.language else { continue }
-        if grammar_for(p, lang).is_none() { continue }
+        if themble_grammars.grammar_for(p, lang).is_none() { continue }
         let .Some(source) = index_source(std.path.join(root, p)) else { continue }
         let key = index_hash("$p\0$source")
         if cache.rows.get_view(key) is .Some(data) {
@@ -83,7 +83,7 @@ pub fn scan_graph(root: str, chunks: [Chunk]) -> DependencyGraph needs { std.sys
     graph_resolve(move files)
 }
 
-pub fn build_index(root: str, dense: bool, sparse: bool) -> Option<CodeIndex> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, TreeSitter } {
+pub fn build_index(root: str, dense: bool, sparse: bool) -> Option<CodeIndex> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, themble_grammars.TreeSitter } {
     let chunks = scan_chunks(root)
     if chunks.is_empty() {
         std.sys.Stdio.eprintln("No supported files found")
@@ -133,26 +133,6 @@ pub fn build_index(root: str, dense: bool, sparse: bool) -> Option<CodeIndex> ne
 test "sparse input doubles stem and keeps three nearest directories" {
     assert index_sparse_text("x", "a/b/c/d/mod.rs") == "x mod mod b c d"
     assert index_sparse_text("x", "Dockerfile") == "x Dockerfile Dockerfile "
-}
-
-test "structural index refreshes edits, skips invalid UTF-8 and leaves channels empty" {
-    provide { std.sys.Host, TreeSitter } {
-        let temp = std.r#test.TempDir.with_prefix("index")?
-        defer temp.close_quiet()
-        let root = temp.join("src")?
-        std.sys.Fs.make_dir_all(root)?
-        let env = std.sys.EnvPatch.new().set("THEMBLE_CACHE_DIR", temp.path())?
-        provide { std.sys.Env.Overlay(move env) } {
-            std.sys.Fs.write("$root/bad.rs", [255])?
-            for name in ["first", "first", "second"] {
-                std.sys.write_text("$root/lib.rs", "fn $name() {}\n")?
-                let .Some(idx) = build_index(root, false, false) else { assert false; return }
-                assert idx.chunks.len() == 1 && idx.chunks[0].content.contains(name)
-                assert idx.dense.is_empty() && idx.sparse.is_empty()
-            }
-            assert std.sys.Fs.list(temp.join("index")?)?.len() == 1
-        }
-    }
 }
 
 // Independent snapshots let a structural scan run without opening either model.
@@ -358,10 +338,9 @@ test "index metadata round trip validates UTF-8 and preserves symbol docs" {
 }
 
 test "index snapshot restores only live rows and ignores corruption" {
-    provide { std.sys.Host } {
-        let temp = std.r#test.TempDir.with_prefix("index")?
-        defer temp.close_quiet()
-        let cache = IndexCache { path: "${temp.path()}/rows", rows: Map.new(), live: Map.new(), dirty: false }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/cache")?
+        let cache = IndexCache { path: "/cache/rows", rows: Map.new(), live: Map.new(), dirty: false }
         let key = index_hash("doc")
         cache.add(key, index_vector([42], [0.25]))
         cache.save()
@@ -374,6 +353,5 @@ test "index snapshot restores only live rows and ignores corruption" {
         bytes.push(1)
         cache.restore(bytes)
         assert cache.rows.is_empty()
-
     }
 }

@@ -1,0 +1,9 @@
+namespace themble
+
+test "tree symbols deduplicate and cap at six" {
+    provide { themble_grammars.TreeSitter } {
+        let out = std.bytes.Bytes.new()
+        tree_symbols("struct A; impl A {} struct B; struct C; struct D; struct E; struct F; struct G;", "x.rs", mut out)
+        assert (out.to_str() ?? "") == "  (A, B, C, D, E, F, +1)"
+    }
+}

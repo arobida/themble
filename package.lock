@@ -20,6 +20,15 @@ Lock {
       path: "pkg/regex"
     }
     LockedDep {
+      name: "themble_grammars"
+      url: "https://github.com/arobida/themble-grammars.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "9474e6c30279c22433f580d15560d48d3e35f184"
+      hash: "blake3:145673c4be639aa171bd09b4b2a819db994a76c708017769d1564576b2835ef7"
+      allow_ffi: true
+    }
+    LockedDep {
       name: "walk"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

@@ -208,20 +208,3 @@ pub fn graph_impact(g: DependencyGraph, root: str) -> Vec<str> {
     result.sort()
     result
 }
-
-test "graph follows aliases through packages and terminates on cyclic exports" {
-    provide { TreeSitter } {
-        let files: Map<str, GraphFile> = Map.new()
-        let paths: Vec<str> = ["src/main.ts", "src/api/index.ts", "src/impl.ts", "src/cycle.ts", "src/main.py", "src/pkg/__init__.py", "src/pkg/impl.py", "src/pkg/child/client.py", "src/search.rs", "src/a/mod.rs", "src/a/impl.rs"]
-        let sources: Vec<str> = ["import { execute } from './api';", "export { run as execute } from '../impl'; export * from '../cycle';", "export function run() {}", "export * from './api';", "from pkg import execute", "from .impl import run as execute\n__all__ = ['execute']", "def run(): pass", "from .. import execute", "use crate::a::{run};", "pub use self::impl::run;", "pub fn run() {}"]
-        for i in 0..paths.len() {
-            let lang = if i < 4 { "typescript" } else if i < 8 { "python" } else { "rust" }
-            let .Some(f) = graph_extract(paths[i], lang, sources[i]) else { assert false; return }
-            files.insert(paths[i].clone(), move f)
-        }
-        let graph = graph_resolve(move files)
-        assert graph_impact(graph, "src/impl.ts").contains("src/main.ts")
-        assert graph_impact(graph, "src/pkg/impl.py").len() == 3
-        assert graph_impact(graph, "src/a/impl.rs").len() == 2
-    }
-}
