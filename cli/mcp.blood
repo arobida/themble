@@ -1,0 +1,108 @@
+/// `themble mcp`: code search for agents over the Model Context Protocol, on stdin and stdout.
+namespace themble_cli
+
+const INSTRUCTIONS: str = "Code search for any local or remote git repository. Call `search` once with a focused query; it returns file paths and exact lines. Open the file at that line; do not grep for the same content. Use `find_related` to find similar code elsewhere in the same repo. For a local project, pass its root folder as `repo`. For a remote one, pass an explicit https:// URL; never guess URLs."
+
+const SEARCH_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"required":["query"],"properties":{
+"query":{"type":"string","description":"What the code does, or a symbol name."},
+"repo":{"type":"string","description":"Local folder, or https:// or http:// git URL. Defaults to the server's working folder."},
+"top_k":{"type":"integer","minimum":1,"maximum":100,"description":"Number of results. Default 10."},
+"lang":{"type":"array","items":{"type":"string"},"description":"Only these languages or file extensions."},
+"path":{"type":"array","items":{"type":"string"},"description":"Only these files or folders, relative to the repo."},
+"format":{"type":"string","enum":["compact","outline","group","full"],"description":"compact: matching lines (default). outline: one signature per result. group: by folder. full: code."},
+"include_text_files":{"type":"boolean","description":"Also search documentation and other text files. Default false."}}}"#
+
+const RELATED_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"required":["file_path","line"],"properties":{
+"file_path":{"type":"string","description":"File from a search result."},
+"line":{"type":"integer","minimum":1,"description":"Line in that file."},
+"repo":{"type":"string","description":"The repo that was searched. Defaults to the server's working folder."},
+"top_k":{"type":"integer","minimum":1,"maximum":100,"description":"Number of results. Default 10."},
+"include_text_files":{"type":"boolean","description":"Set this if the search did. Default false."}}}"#
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct SearchArgs {
+    query: str
+    repo: str = "."
+    top_k: u64 = 10
+    lang: Vec<str> = []
+    path: Vec<str> = []
+    format: str = "compact"
+    include_text_files: bool = false
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct RelatedArgs {
+    file_path: str
+    line: u64
+    repo: str = "."
+    top_k: u64 = 10
+    include_text_files: bool = false
+}
+
+fn mcp_session() -> mcp.Session fails { mcp.Error } {
+    let hints = mcp.Tool.Annotations { read_only_hint: .Some(true) }
+    let catalog = mcp.Catalog.new(tools: [
+        mcp.Tool.new("search", "Find code by what it does or by name.", mcp.Schema.parse(SEARCH_SCHEMA)?).with_annotations(hints.clone()),
+        mcp.Tool.new("find_related", "Find code similar to a search result.", mcp.Schema.parse(RELATED_SCHEMA)?).with_annotations(move hints),
+    ])?
+    let config = mcp.Session.Config.new("themble", "0.10.0")
+    config.instructions = .Some(INSTRUCTIONS)
+    mcp.Session.new(move config, move catalog)?
+}
+
+fn check_top_k(top_k: u64) fails { themble.ToolError } {
+    if top_k == 0 || top_k > 100 { fail themble.ToolError { reason: "top_k must be from 1 to 100" } }
+}
+
+/// The settings a call's files are chosen by; never lets git wait for a password.
+fn call_env(include_text: bool) -> std.sys.EnvPatch fails { themble.ToolError } {
+    let patch = std.sys.EnvPatch.new().set("GIT_TERMINAL_PROMPT", "0") ?? fail themble.ToolError { reason: "bad environment" }
+    if !include_text { return patch }
+    patch.set("THEMBLE_INCLUDE_TEXT_FILES", "1") ?? fail themble.ToolError { reason: "bad environment" }
+}
+
+fn call_tool(call: mcp.Tool.Call, mut checkouts: themble.Checkouts) -> str needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.tasks.Tasks, themble_grammars.TreeSitter } fails { themble.ToolError, std.json.Bad } {
+    if call.name == "search" {
+        let a = call.decode<SearchArgs>()?
+        check_top_k(a.top_k)?
+        let request = themble.ToolSearch { query: a.query, repo: a.repo, top_k: a.top_k, lang: a.lang, path: a.path, format: a.format }
+        return provide { std.sys.Env.Overlay(call_env(a.include_text_files)?) } { themble.tool_search(mut checkouts, request)? }
+    }
+    let a = call.decode<RelatedArgs>()?
+    check_top_k(a.top_k)?
+    provide { std.sys.Env.Overlay(call_env(a.include_text_files)?) } { themble.tool_related(mut checkouts, a.repo, a.file_path, a.line, a.top_k)? }
+}
+
+fn mcp_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.tasks.Tasks, themble_grammars.TreeSitter } {
+    if a.len() != 1 {
+        std.sys.Stdio.eprintln("Usage: themble mcp")
+        return 2
+    }
+    let checkouts = themble.Checkouts.new()
+    let code: u8 = try {
+        let session = mcp_session()?
+        let runner = mcp.stdio.Runner.new()
+        while runner.next(mut session)? is .Some(event) {
+            match move event {
+                .CallTool(call) => {
+                    let out = try { mcp.Tool.Result.text(call_tool(call, mut checkouts)?) } catch {
+                        themble.ToolError { reason } => mcp.Tool.Result.error(reason),
+                        std.json.Bad { field, expected, .. } => mcp.Tool.Result.error("bad arguments: ${field ?? "input"} should be $expected"),
+                    }
+                    let _ = session.reply_tool(call.id, move out)
+                }
+                _ => ()
+            }
+        }
+        0
+    } catch {
+        mcp.Error { message, .. } => { std.sys.Stdio.eprintln("themble mcp: $message"); 1 }
+        mcp.stdio.Error { message, .. } => { std.sys.Stdio.eprintln("themble mcp: $message"); 1 }
+    }
+    checkouts.remove()
+    code
+}
+
+test "the tool list is valid" { let _ = mcp_session()? }

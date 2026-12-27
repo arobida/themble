@@ -1,0 +1,68 @@
+/// Search as an agent tool: answers are returned as text instead of printed.
+namespace themble
+
+pub struct ToolSearch {
+    pub query: str
+    pub repo: str
+    pub top_k: u64
+    pub lang: Vec<str>
+    pub path: Vec<str>
+    /// `compact`, `outline`, `group` or `full`, as the `search` command prints them.
+    pub format: str
+}
+
+pub struct ToolError { pub reason: str }
+
+/// Git URLs cloned so far, kept so that later calls can search them again.
+pub struct Checkouts { dirs: Map<str, str> }
+
+pub fn Checkouts.new() -> Checkouts { Checkouts { dirs: Map.new<str, str>() } }
+
+pub fn Checkouts.remove(c: Checkouts) needs { std.sys.Fs } {
+    c.dirs.for_each { _, dir => std.sys.Fs.remove_tree(dir) ?? () }
+}
+
+/// The local folder for `repo`, cloning it on first use.
+fn Checkouts.local(mut c: Checkouts, repo: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { ToolError } {
+    if is_git_url(repo) {
+        if !repo.starts_with("https://") && !repo.starts_with("http://") {
+            fail ToolError { reason: "repo must be a local folder or an https:// or http:// git URL" }
+        }
+        if c.dirs.lookup(repo) is .Some(dir) { return dir }
+        let .Some(dir) = clone_repo(repo) else { fail ToolError { reason: "could not clone $repo" } }
+        c.dirs.insert(repo.clone(), dir.clone())
+        return dir
+    }
+    if !(std.sys.Fs.exists(repo) ?? false) { fail ToolError { reason: "there is no folder $repo" } }
+    repo.clone()
+}
+
+pub fn tool_search(mut c: Checkouts, a: ToolSearch) -> str needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.tasks.Tasks, themble_grammars.TreeSitter } fails { ToolError } {
+    let root = c.local(a.repo)?
+    let langs = [search_cli_norm_lang(l) for l in a.lang]
+    let paths = [search_cli_norm_path(p) for p in a.path]
+    let .Some((idx, encoded)) = search_prepare(root, a.query) else { fail not_indexed(a.repo) }
+    let results = search_filtered(idx, a.query, a.top_k, langs, paths, encoded)
+    record_search(a.query, root, results)
+    if results.is_empty() { return "No results found." }
+    match a.format {
+        "compact" => search_cli_compact(a.query, results),
+        "outline" => search_cli_outline(a.query, results),
+        "group" => search_cli_grouped(results),
+        "full" => search_cli_format_results("Search results for: ${std.json.encode(a.query)}", results),
+        _ => fail ToolError { reason: "format must be compact, outline, group or full" },
+    }
+}
+
+pub fn tool_related(mut c: Checkouts, repo: str, file: str, line: u64, top_k: u64) -> str needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, themble_grammars.TreeSitter } fails { ToolError } {
+    let root = c.local(repo)?
+    let .Some(idx) = build_index(root, true, false) else { fail not_indexed(repo) }
+    let .Some(results) = search_related(idx, search_cli_norm_file(root, file), line, top_k) else {
+        fail ToolError { reason: "no chunk found at $file:$line; use a file_path and line from a search result" }
+    }
+    record_call("find_related", root, results)
+    if results.is_empty() { return "No related chunks found for $file:$line." }
+    search_cli_format_results("Chunks related to $file:$line", results)
+}
+
+fn not_indexed(repo: str) -> ToolError { ToolError { reason: "could not index $repo: it has no supported files, or a model could not be loaded" } }

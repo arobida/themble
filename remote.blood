@@ -55,12 +55,19 @@ pub fn remote_args(a: [str]) -> Option<RemoteArgs> needs { std.sys.Env, std.sys.
     let args: Vec<str> = []
     for arg in a { args.push(arg.clone()) }
     let i = remote_root(a) ?? return .Some(RemoteArgs { args: move args, temp: .None })
+    let path = clone_repo(a[i]) ?? return .None
+    args[i] = path.clone()
+    .Some(RemoteArgs { args: move args, temp: .Some(move path) })
+}
+
+/// Clones into a new temporary folder, which the caller removes.
+fn clone_repo(url: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let dir = std.test.TempDir.with_prefix("themble") catch {
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not create temporary checkout"); return .None },
     }
     let ok = try {
         let out = std.sys.Process.run_status(std.sys.Command {
-            program: "git", args: ["clone", "--depth", "1", "--", a[i].clone(), dir.path()],
+            program: "git", args: ["clone", "--depth", "1", "--", url.clone(), dir.path()],
             cwd: ".", stdout: .Null, stderr: .Capture, timeout_ns: 0
         })?
         match out.status {
@@ -71,9 +78,7 @@ pub fn remote_args(a: [str]) -> Option<RemoteArgs> needs { std.sys.Env, std.sys.
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not run git clone"); false },
     }
     if !ok { dir.close_quiet(); return .None }
-    let path = dir.keep()
-    args[i] = path.clone()
-    .Some(RemoteArgs { args: move args, temp: .Some(move path) })
+    .Some(dir.keep())
 }
 
 test "remote roots exclude queries, flags and unrelated commands" {

@@ -206,6 +206,16 @@ echo -e "auth\nlogin\ntoken" | themble encode     # stdin, one sentence per line
 themble encode "x" --model minishlab/potion-multilingual-128M
 ```
 
+## MCP server
+
+`themble mcp` gives agents `search` and `find_related` as tools, over stdin and stdout. For Claude Code:
+
+```bash
+claude mcp add themble -- themble mcp
+```
+
+Other agents take the same command, `themble` with the argument `mcp`, in their MCP settings. `repo` defaults to the folder the server starts in, and also accepts `https://` git URLs, which are cloned once and removed when the server stops. The other commands stay CLI-only.
+
 ## Agent integration
 
 Append a snippet like the following to your project-root `CLAUDE.md` or `AGENTS.md`. It works for Claude Code, Codex, Cursor (`.cursorrules`), Aider, and OpenHands.

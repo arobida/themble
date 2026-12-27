@@ -12,6 +12,7 @@ fn usage_for(command: str) -> Option<str> {
         "tree" => .Some("[PATH] [-d] [--max-depth N] [--symbols] [--lang LANG] [--include-text-files]"),
         "encode" => .Some("[TEXT] [--file FILE] [--model MODEL]"),
         "digest" => .Some("[FILE] [--format auto|cargo|pnpm|tsc|pytest|ci|go|gradle|ruff|mypy|compiler] [--show-format]"),
+        "mcp" => .Some(""),
         _ => .None,
     }
 }
@@ -20,7 +21,7 @@ fn cli_help(command: str) -> u8 needs { std.sys.Stdio } {
     let out = std.bytes.Bytes.new()
     if command == "" {
         out.push_str("Usage: themble <COMMAND>\n\n")
-        for name in ["search", "find-related", "deps", "impact", "find-pattern", "plan", "savings", "tree", "encode", "digest"] {
+        for name in ["search", "find-related", "deps", "impact", "find-pattern", "plan", "savings", "tree", "encode", "digest", "mcp"] {
             if usage_for(name) is .Some(args) { out.push_str("  $name $args\n") }
         }
     } else if command == "--version" || command == "-V" {
