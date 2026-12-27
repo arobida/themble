@@ -1,12 +1,12 @@
 Package {
     name: "themble_cli"
-    version: "0.13.0"
+    version: "0.14.0"
     entry: "themble_cli.main"
     deps: [
         Dep { name: "mcp", source: .Blood }
         Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }
         Dep { name: "toml", source: .Blood }
         Dep { name: "themble", caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
-        Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.2.0" }, allow_ffi: true }
+        Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.3.0" }, allow_ffi: true }
     ]
 }
