@@ -28,7 +28,7 @@ To use themble as a Blood library, add it to your `package.blood`, then run `blo
 
 ```blood
     deps: [
-        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.10.0" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.11.0" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.1.0" }, allow_ffi: true }
     ]
     grants: [

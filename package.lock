@@ -11,10 +11,10 @@ Lock {
     LockedDep {
       name: "m2v_bd"
       url: "https://github.com/arobida/m2v-bd.git"
-      version: "0.1.0"
-      ref: "refs/tags/v0.1.0"
-      commit: "b61e75cd44dc1f8d1421a4ad8f9c5b32acbde586"
-      hash: "blake3:2ec603dc0e99a3810b89079847aaa39d2f5ddc41361e8d4ab91fa1aaf134654a"
+      version: "0.1.1"
+      ref: "refs/tags/v0.1.1"
+      commit: "e59d336a75505ddd483263ffa669546cc933b8cd"
+      hash: "blake3:e6c47e51be0dd2aa3264da618fc1337c0393f19dfe2c6f7e3d947ab064d5c2ee"
       deps: ["regex"]
       caps: [.Env, .Fs, .Process, .Scheduler]
     }
