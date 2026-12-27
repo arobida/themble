@@ -1,0 +1,135 @@
+namespace themble
+
+test "file types reflect walker extensions and preserve content defaults" {
+    let .Some(all) = file_types(["file-types"]) else { assert false; return }
+    assert all.len() == 3
+    assert all.get("docs")? == [".md"]
+    assert all.get("config")? == [".json", ".toml", ".yaml", ".yml"]
+    assert all.get("code")?.contains(".html")
+    let seen: Set<str> = Set.new()
+    for content in ["code", "docs", "config"] {
+        for extension in all.get(content)? {
+            assert seen.insert(extension.clone())
+            let .Some(language) = language_for_path("A${std.text.ascii_upper_str(extension)}") else { assert false; return }
+            assert language_content(language) == content
+        }
+    }
+    assert seen.len() == 43
+    let cases: Vec<Vec<str>> = [
+        ["file-types", "--content", "docs", "config"],
+        ["file-types", "--content", "docs", "--content", "config"],
+    ]
+    for args in cases {
+        let .Some(filtered) = file_types(args) else { assert false; return }
+        assert filtered.len() == 2
+        assert !filtered.contains("code")
+    }
+    assert file_types(["file-types", "--content"]).is_none()
+    assert file_types(["file-types", "--content", "other"]).is_none()
+    assert file_types(["file-types", "--other"]).is_none()
+    assert file_types(["file-types", "code"]).is_none()
+    assert language_for_path("x.mjs").is_none()
+    assert language_for_path("x").is_none()
+}
+
+test "clear indexes removes only recognized regular files and preserves other data" {
+    provide { std.sys.MemFs } {
+        let hash = std.text.repeat("a", 64)
+        let valid = "blood-1-$hash-$hash"
+        std.sys.Fs.make_dir_all("/cache/index")?
+        std.sys.write_text("/cache/index/$valid", "index")?
+        std.sys.write_text("/cache/index/unrelated", "keep")?
+        std.sys.write_text("/cache/index/$valid-extra", "keep")?
+        std.sys.Fs.make_dir_all("/cache/index/blood-1-${std.text.repeat("b", 64)}-$hash")?
+        std.sys.write_text("/cache/index/blood-1-${std.text.repeat("b", 64)}-$hash/child", "keep")?
+        std.sys.Fs.make_dir_all("/cache/models")?
+        std.sys.write_text("/cache/models/model", "keep")?
+        std.sys.Fs.make_dir_all("/cache/clones")?
+        std.sys.write_text("/cache/clones/clone", "keep")?
+        std.sys.write_text("/outside", "keep")?
+        let link = "blood-1-${std.text.repeat("c", 64)}-$hash"
+        std.sys.Fs.symlink("/outside", "/cache/index/$link")?
+        assert clear_indexes("/cache/index")? == 1
+        assert clear_indexes("/cache/index")? == 0
+        assert !(std.sys.Fs.exists("/cache/index/$valid")?)
+        assert std.sys.Fs.read_text("/cache/index/unrelated")? == "keep"
+        assert std.sys.Fs.read_text("/cache/index/$valid-extra")? == "keep"
+        assert std.sys.Fs.read_text("/cache/index/blood-1-${std.text.repeat("b", 64)}-$hash/child")? == "keep"
+        assert std.sys.Fs.read_text("/cache/models/model")? == "keep"
+        assert std.sys.Fs.read_text("/cache/clones/clone")? == "keep"
+        assert std.sys.Fs.lstat("/cache/index/$link")?.kind == .Symlink
+        assert std.sys.Fs.read_text("/outside")? == "keep"
+        assert clear_indexes("/missing/index")? == 0
+        std.sys.Fs.symlink("/cache/index", "/linked")?
+        assert (try clear_indexes("/linked")).is_err()
+        std.sys.Fs.make_dir_all("/other")?
+        std.sys.Fs.symlink("/cache/index", "/other/index")?
+        assert (try clear_indexes("/other/index")).is_err()
+        assert std.sys.Fs.read_text("/cache/index/unrelated")? == "keep"
+    }
+}
+
+test "clear savings shares migration and preserves directories and unrelated data" {
+    provide { std.sys.Host } {
+      provide { std.sys.MemFs } {
+        let env = std.sys.EnvPatch.new().set("HOME", "/home")?
+        provide { std.sys.Env.Overlay(move env) } {
+            std.sys.Fs.make_dir_all("/home/.semble")?
+            std.sys.write_text("/home/.semble/savings.jsonl", "stats")?
+            std.sys.write_text("/home/.semble/unrelated", "keep")?
+            assert clear_savings()? == 1
+            assert clear_savings()? == 0
+            assert std.sys.Fs.read_text("/home/.themble/unrelated")? == "keep"
+            assert !(std.sys.Fs.exists("/home/.semble")?)
+            std.sys.Fs.make_dir_all("/home/.themble/savings.jsonl")?
+            std.sys.write_text("/home/.themble/savings.jsonl/child", "keep")?
+            assert clear_savings()? == 0
+            assert std.sys.Fs.read_text("/home/.themble/savings.jsonl/child")? == "keep"
+            std.sys.Fs.remove("/home/.themble/savings.jsonl/child")?
+            std.sys.Fs.remove("/home/.themble/savings.jsonl")?
+            std.sys.write_text("/outside", "keep")?
+            std.sys.Fs.symlink("/outside", "/home/.themble/savings.jsonl")?
+            assert (try clear_savings()).is_err()
+            assert std.sys.Fs.read_text("/outside")? == "keep"
+        }
+        let env = std.sys.EnvPatch.new().unset("HOME").unset("THEMBLE_CACHE_DIR")
+        provide { std.sys.Env.Overlay(move env) } {
+            assert stats_dir().is_none()
+            assert index_cache_dir().is_none()
+            assert (try clear_savings()).is_err()
+            assert clear_cli(["clear", "index"]) == 1
+            assert clear_cli(["clear", "savings"]) == 1
+            assert clear_cli(["clear", "all"]) == 1
+        }
+        let env = std.sys.EnvPatch.new().set("HOME", "")?.set("THEMBLE_CACHE_DIR", "")?
+        provide { std.sys.Env.Overlay(move env) } {
+            assert stats_dir().is_none()
+            assert index_cache_dir().is_none()
+            assert clear_cli(["clear", "all"]) == 1
+        }
+      }
+    }
+}
+
+test "clear rejects unsupported targets and propagates filesystem errors" {
+    provide { std.sys.Host } {
+      provide { std.sys.MemFs } {
+        assert clear_cli(["clear"]) == 2
+        assert clear_cli(["clear", "index", "extra"]) == 2
+        assert clear_cli(["clear", "orphans"]) == 2
+        assert clear_cli(["clear", "other"]) == 2
+        let env = std.sys.EnvPatch.new().set("THEMBLE_CACHE_DIR", "/cache")?
+        provide { std.sys.Env.Overlay(move env) } {
+            assert clear_cli(["clear", "index"]) == 0
+            std.sys.Fs.make_dir_all("/cache")?
+            std.sys.write_text("/cache/index", "not a directory")?
+            assert clear_cli(["clear", "index"]) == 1
+        }
+        let env = std.sys.EnvPatch.new().set("HOME", "/fresh")?.unset("THEMBLE_CACHE_DIR")
+        provide { std.sys.Env.Overlay(move env) } {
+            assert index_cache_dir() == .Some("/fresh/.cache/themble/index")
+            assert clear_cli(["clear", "all"]) == 0
+        }
+      }
+    }
+}

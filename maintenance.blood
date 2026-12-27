@@ -1,0 +1,121 @@
+namespace themble
+
+priv fn file_types(a: [str]) -> Option<Map<str, Vec<str>>> {
+    let selected: Vec<str> = []
+    let i: u64 = 1
+    while i < a.len() {
+        if a[i] != "--content" { return .None }
+        i += 1
+        let start = i
+        while i < a.len() && !a[i].starts_with("-") {
+            if a[i] != "code" && a[i] != "docs" && a[i] != "config" && a[i] != "all" { return .None }
+            selected.push(a[i].clone())
+            i += 1
+        }
+        if i == start { return .None }
+    }
+    let out: Map<str, Vec<str>> = Map.new()
+    for content in ["code", "docs", "config"] {
+        if !selected.is_empty() && !selected.contains("all") && !selected.contains(content) { continue }
+        let extensions: Vec<str> = []
+        for row in file_languages() {
+            if language_content(row.language) != content { continue }
+            extensions.push(".${row.extension}")
+        }
+        extensions.sort()
+        out.insert(content.clone(), move extensions)
+    }
+    .Some(move out)
+}
+
+pub fn file_types_cli(a: [str]) -> u8 needs { std.sys.Stdio } {
+    let .Some(out) = file_types(a) else {
+        std.sys.Stdio.eprintln("Usage: themble file-types [--content code docs config all ...]")
+        return 2
+    }
+    std.sys.Stdio.write_out("${std.json.encode(out)}\n") ?? return 1
+    0
+}
+
+priv fn index_cache_name(name: str) -> bool {
+    if name.len() != 137 || !name.starts_with("blood-1-") || name.byte(72) != '-' { return false }
+    for i in 8..name.len() {
+        if i == 72 { continue }
+        let c = name.byte(i)
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+// Check every component, not just the leaf: deletion must not traverse a symlink.
+priv fn clear_path(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let full = std.path.normalize(if path.starts_with("/") { path.clone() } else { std.path.join(std.sys.Fs.resolve(".")?, path) })
+    let current = ""
+    let kind: std.sys.FileKind = .Dir
+    for component in full.split("/") {
+        if component.is_empty() { continue }
+        current.push("/$component")
+        let st = try { std.sys.Fs.lstat(current)? } catch {
+            std.sys.IoError { kind: .NotFound, .. } => return .None,
+            _ => ?,
+        }
+        if st.kind == .Symlink { fail std.sys.IoError { kind: .Invalid, path: current.clone() } }
+        kind = st.kind
+    }
+    .Some(kind)
+}
+
+priv fn clear_indexes(raw: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.normalize(raw)
+    if clear_path(dir)?.is_none() { return 0 }
+    let removed: u64 = 0
+    for entry in std.sys.Fs.list(dir)? {
+        if !index_cache_name(entry.name) { continue }
+        let path = std.path.join(dir, entry.name)
+        if std.sys.Fs.lstat(path)?.kind != .File { continue }
+        std.sys.Fs.remove(path)?
+        removed += 1
+    }
+    removed
+}
+
+priv fn clear_savings() -> u64 needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(home) = std.sys.Env.var_non_empty("HOME") else {
+        fail std.sys.IoError { kind: .Invalid, path: "HOME" }
+    }
+    // Validate both locations before the shared resolver performs its legacy migration.
+    clear_path("$home/.themble")?
+    clear_path("$home/.semble")?
+    let .Some(dir) = stats_dir() else { fail std.sys.IoError { kind: .Invalid, path: "HOME" } }
+    let path = "$dir/savings.jsonl"
+    if clear_path(path)? is .Some(.File) {
+        std.sys.Fs.remove(path)?
+        return 1
+    }
+    0
+}
+
+pub fn clear_cli(a: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if a.len() != 2 { std.sys.Stdio.eprintln("Usage: themble clear index|savings|all"); return 2 }
+    let target = a[1]
+    if target == "orphans" {
+        std.sys.Stdio.eprintln("clear orphans is unsupported: index cache hashes roots without reverse metadata.")
+        return 2
+    }
+    if target != "index" && target != "savings" && target != "all" {
+        std.sys.Stdio.eprintln("Usage: themble clear index|savings|all")
+        return 2
+    }
+    try {
+        let removed: u64 = 0
+        if target == "index" || target == "all" {
+            let .Some(dir) = index_cache_dir() else { fail std.sys.IoError { kind: .Invalid, path: "HOME" } }
+            removed += clear_indexes(dir)?
+        }
+        if target == "savings" || target == "all" { removed += clear_savings()? }
+        std.sys.Stdio.write_out("Cleared $removed cache file(s).\n")?
+        0
+    } catch {
+        std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("Cannot clear cache: $path"); 1 },
+    }
+}

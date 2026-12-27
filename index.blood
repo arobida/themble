@@ -160,17 +160,21 @@ priv fn index_model_key(sparse: bool) -> str needs { std.sys.Fs, std.sys.Env, st
     key
 }
 
-priv fn index_cache_path(root: str, channel: str) -> str needs { std.sys.Fs, std.sys.Env } {
-    if channel.is_empty() { return "" }
+priv fn index_cache_dir() -> Option<str> needs { std.sys.Env } {
     let base = match std.sys.Env.var_non_empty("THEMBLE_CACHE_DIR") {
         .Some(dir) => dir,
         .None => {
-            let .Some(home) = std.sys.Env.var_non_empty("HOME") else { return "" }
+            let .Some(home) = std.sys.Env.var_non_empty("HOME") else { return .None }
             "$home/.cache/themble"
         }
     }
+    .Some(std.path.normalize("$base/index"))
+}
+
+priv fn index_cache_path(root: str, channel: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if channel.is_empty() { return "" }
+    let .Some(dir) = index_cache_dir() else { return "" }
     let repo = std.sys.Fs.resolve(root) ?? return ""
-    let dir = std.path.normalize("$base/index")
     if std.path.is_under_in(.Posix, dir, repo) { return "" }
     std.sys.Fs.make_dir_all(dir) ?? return ""
     let real = std.sys.Fs.resolve(dir) ?? return ""

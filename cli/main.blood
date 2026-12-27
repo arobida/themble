@@ -13,6 +13,8 @@ pub fn main() -> u8 {
         }
         if cmd == "mcp" { return mcp_cli(raw) }
         if cmd == "install" || cmd == "uninstall" { return install_cli(raw) }
+        if cmd == "file-types" { return themble.file_types_cli(raw) }
+        if cmd == "clear" { return themble.clear_cli(raw) }
         let .Some(remote) = themble.remote_args(raw) else { return 1 }
         defer { if remote.temp is .Some(dir) { std.sys.Fs.remove_tree(dir) ?? () } }
         let a = remote.args

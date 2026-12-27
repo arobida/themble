@@ -9,6 +9,8 @@ fn usage_for(command: str) -> Option<str> {
         "find-pattern" => .Some("PATTERN [PATH] [--lang LANGUAGE] [--compact]"),
         "plan" => .Some("TASK [PATH] [-k N] [--json] [--model MODEL] [--include-text-files]"),
         "savings" => .Some("[--verbose]"),
+        "file-types" => .Some("[--content code docs config all ...]"),
+        "clear" => .Some("index|savings|all (orphans unsupported: hashed roots have no reverse metadata)"),
         "tree" => .Some("[PATH] [-d] [--max-depth N] [--symbols] [--lang LANG] [--include-text-files]"),
         "encode" => .Some("[TEXT] [--file FILE] [--model MODEL]"),
         "digest" => .Some("[FILE] [--format auto|cargo|pnpm|tsc|pytest|ci|go|gradle|ruff|mypy|compiler] [--show-format]"),
@@ -23,11 +25,11 @@ fn cli_help(command: str) -> u8 needs { std.sys.Stdio } {
     let out = std.bytes.Bytes.new()
     if command == "" {
         out.push_str("Usage: themble <COMMAND>\n\n")
-        for name in ["search", "find-related", "deps", "impact", "find-pattern", "plan", "savings", "tree", "encode", "digest", "mcp", "install", "uninstall"] {
+        for name in ["search", "find-related", "deps", "impact", "find-pattern", "plan", "savings", "file-types", "clear", "tree", "encode", "digest", "mcp", "install", "uninstall"] {
             if usage_for(name) is .Some(args) { out.push_str("  $name $args\n") }
         }
     } else if command == "--version" || command == "-V" {
-        out.push_str("themble 0.1.0 (Blood)\n")
+        out.push_str("themble 0.12.0 (Blood)\n")
     } else if usage_for(command) is .Some(args) {
         out.push_str("Usage: themble $command $args\n")
     } else {

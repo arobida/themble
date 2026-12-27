@@ -9,14 +9,14 @@ priv struct StatsRecord {
     file_chars: u64
 }
 
-priv fn stats_dir() -> str needs { std.sys.Env, std.sys.Fs } {
-    let home = std.os.env("HOME") ?? "."
-    let dir = "$home/.themble"
-    let legacy = "$home/.semble"
+priv fn stats_dir() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(home) = std.sys.Env.var_non_empty("HOME") else { return .None }
+    let dir = std.path.normalize("$home/.themble")
+    let legacy = std.path.normalize("$home/.semble")
     if !(std.sys.Fs.exists(dir) ?? true) && (std.sys.Fs.exists("$legacy/savings.jsonl") ?? false) {
         std.sys.Fs.rename(legacy, dir) ?? ()
     }
-    dir
+    .Some(dir)
 }
 
 priv fn stats_now() -> i64 needs { std.sys.Clock } {
@@ -36,7 +36,7 @@ pub fn record_call(call: str, root: str, results: [SearchResult]) needs { std.sy
         }
     }
     let row = StatsRecord { ts: stats_now().to_f64(), call: call.clone(), results: results.len(), snippet_chars: snippets, file_chars: files }
-    let dir = stats_dir()
+    let .Some(dir) = stats_dir() else { return }
     std.sys.Fs.create_dir(dir) ?? ()
     let fd = std.sys.Fs.open("$dir/savings.jsonl", .Append) ?? return
     let line = "${std.json.encode(row)}\n"
@@ -126,7 +126,11 @@ pub fn savings_cli(a: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Cloc
             return 0
         } else { std.sys.Stdio.eprintln("Unknown argument: ${a[i]}"); return 2 }
     }
-    let path = "${stats_dir()}/savings.jsonl"
+    let .Some(dir) = stats_dir() else {
+        std.sys.Stdio.eprintln("Cannot locate savings: HOME is unset or empty.")
+        return 1
+    }
+    let path = "$dir/savings.jsonl"
     let report = try {
         if std.sys.Fs.exists(path)? { stats_report(std.sys.Fs.read_text(path)?, stats_now() / 86400, verbose) }
         else { "No stats yet. Run a search first.\n" }

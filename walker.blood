@@ -1,39 +1,71 @@
 namespace themble
 
+priv struct FileLanguage {
+    language: str
+    extension: str
+}
+
+priv fn file_languages() -> [FileLanguage; 43] {
+    [
+        FileLanguage { language: "python", extension: "py" },
+        FileLanguage { language: "javascript", extension: "js" },
+        FileLanguage { language: "javascript", extension: "jsx" },
+        FileLanguage { language: "typescript", extension: "ts" },
+        FileLanguage { language: "typescript", extension: "tsx" },
+        FileLanguage { language: "go", extension: "go" },
+        FileLanguage { language: "rust", extension: "rs" },
+        FileLanguage { language: "java", extension: "java" },
+        FileLanguage { language: "kotlin", extension: "kt" },
+        FileLanguage { language: "kotlin", extension: "kts" },
+        FileLanguage { language: "ruby", extension: "rb" },
+        FileLanguage { language: "php", extension: "php" },
+        FileLanguage { language: "c", extension: "c" },
+        FileLanguage { language: "c", extension: "h" },
+        FileLanguage { language: "cpp", extension: "cpp" },
+        FileLanguage { language: "cpp", extension: "hpp" },
+        FileLanguage { language: "csharp", extension: "cs" },
+        FileLanguage { language: "swift", extension: "swift" },
+        FileLanguage { language: "scala", extension: "scala" },
+        FileLanguage { language: "scala", extension: "sbt" },
+        FileLanguage { language: "elixir", extension: "ex" },
+        FileLanguage { language: "elixir", extension: "exs" },
+        FileLanguage { language: "dart", extension: "dart" },
+        FileLanguage { language: "lua", extension: "lua" },
+        FileLanguage { language: "sql", extension: "sql" },
+        FileLanguage { language: "bash", extension: "sh" },
+        FileLanguage { language: "bash", extension: "bash" },
+        FileLanguage { language: "zig", extension: "zig" },
+        FileLanguage { language: "blood", extension: "blood" },
+        FileLanguage { language: "haskell", extension: "hs" },
+        FileLanguage { language: "markdown", extension: "md" },
+        FileLanguage { language: "yaml", extension: "yaml" },
+        FileLanguage { language: "yaml", extension: "yml" },
+        FileLanguage { language: "toml", extension: "toml" },
+        FileLanguage { language: "json", extension: "json" },
+        FileLanguage { language: "html", extension: "html" },
+        FileLanguage { language: "html", extension: "htm" },
+        FileLanguage { language: "vue", extension: "vue" },
+        FileLanguage { language: "svelte", extension: "svelte" },
+        FileLanguage { language: "css", extension: "css" },
+        FileLanguage { language: "css", extension: "less" },
+        FileLanguage { language: "scss", extension: "scss" },
+        FileLanguage { language: "scss", extension: "sass" },
+    ]
+}
+
 pub fn language_for_path(path: str) -> Option<str> {
-    match std.text.ascii_lower_str(std.path.extension(path) ?? "") {
-        "py" => .Some("python"),
-        "js" | "jsx" => .Some("javascript"),
-        "ts" | "tsx" => .Some("typescript"),
-        "go" => .Some("go"),
-        "rs" => .Some("rust"),
-        "java" => .Some("java"),
-        "kt" | "kts" => .Some("kotlin"),
-        "rb" => .Some("ruby"),
-        "php" => .Some("php"),
-        "c" | "h" => .Some("c"),
-        "cpp" | "hpp" => .Some("cpp"),
-        "cs" => .Some("csharp"),
-        "swift" => .Some("swift"),
-        "scala" | "sbt" => .Some("scala"),
-        "ex" | "exs" => .Some("elixir"),
-        "dart" => .Some("dart"),
-        "lua" => .Some("lua"),
-        "sql" => .Some("sql"),
-        "sh" | "bash" => .Some("bash"),
-        "zig" => .Some("zig"),
-        "blood" => .Some("blood"),
-        "hs" => .Some("haskell"),
-        "md" => .Some("markdown"),
-        "yaml" | "yml" => .Some("yaml"),
-        "toml" => .Some("toml"),
-        "json" => .Some("json"),
-        "html" | "htm" => .Some("html"),
-        "vue" => .Some("vue"),
-        "svelte" => .Some("svelte"),
-        "css" | "less" => .Some("css"),
-        "scss" | "sass" => .Some("scss"),
-        _ => .None,
+    let extension = std.text.ascii_lower_str(std.path.extension(path) ?? "")
+    for row in file_languages() {
+        if row.extension == extension { return .Some(row.language.clone()) }
+    }
+    .None
+}
+
+priv fn language_content(language: str) -> str {
+    match language {
+        "markdown" => "docs",
+        "yaml" | "toml" | "json" => "config",
+        _ => "code",
     }
 }
 
@@ -58,7 +90,7 @@ pub fn walk_selected(root: str, include_text: bool, langs: Vec<str>) -> Option<V
     while w.next() is .Some(e) {
         if e.kind != .File { continue }
         let .Some(lang) = language_for_path(e.name) else { continue }
-        if !include_text && (lang == "markdown" || lang == "yaml" || lang == "toml" || lang == "json") { continue }
+        if !include_text && language_content(lang) != "code" { continue }
         if langs.len() > 0 && !langs.contains(lang) { continue }
         if !is_likely_minified(e.name) { paths.push(e.rel) }
     }
@@ -81,4 +113,15 @@ test "walker extensions and bundled assets" {
     assert language_for_path("a.txt") == .None
     assert is_likely_minified("A.BUNDLE.JS")
     assert !is_likely_minified("a.min.js/source.js")
+}
+
+@budget(max_heap_allocs: 0)
+priv fn walker_lookup_no_alloc() {
+    assert language_for_path("foo/A.TSX") == .Some("typescript")
+    assert language_for_path("A.HTML") == .Some("html")
+    assert language_for_path("a.unknown").is_none()
+}
+
+test "walker extension lookup needs no heap allocation" {
+    walker_lookup_no_alloc()
 }

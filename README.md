@@ -113,16 +113,26 @@ Local opens walk the current files and hash their contents, including eligible u
 
 The user cache stores paths, spans, scope headers, imports, symbols and vectors, not source bodies. Treat it as private. Set `THEMBLE_CACHE_STATS=1` to print parse and document-encoding counts on stderr. `THEMBLE_CACHE_DIR` overrides the cache base directory; keep it outside the checkout.
 
-To clear the index, stop running `themble` commands and remove only the `index` subdirectory. It is rebuilt on the next open:
+To clear the index, stop running other `themble` commands first. Only recognized Blood index cache files are removed; the next open rebuilds them:
 
 ```sh
-# macOS
-rm -rf -- "$HOME/Library/Caches/themble/index"
-# Linux
-rm -rf -- "${XDG_CACHE_HOME:-$HOME/.cache}/themble/index"
+themble clear index
+themble clear savings
+themble clear all
 ```
 
-On Windows the default is `%LOCALAPPDATA%\themble\index`. With a custom base, remove its `index` subdirectory instead.
+Index files live under `$THEMBLE_CACHE_DIR/index`, or `$HOME/.cache/themble/index` by default. Savings live at `$HOME/.themble/savings.jsonl`, with the existing `.semble` migration retained. Missing files are harmless. Clearing never recursively removes directories, models, clones, or unrelated files, and refuses symlinked directory paths. `clear orphans` is unsupported because cached roots are hashed without reverse metadata.
+
+### Supported file types
+
+```sh
+themble file-types
+themble file-types --content docs config
+```
+
+`file-types` prints JSON with sorted, dot-prefixed extensions grouped by `code`, `docs`, and `config` (default: all groups). `--content` accepts one or more of these groups or `all`; it filters this listing only, not search. The listing reflects Themble's actual walker: docs contain `.md`, config contains `.json`, `.toml`, `.yaml`, and `.yml`; HTML remains code. Use `--include-text-files` on search/tree commands to include docs and config.
+
+See [the Semble 0.9.2 CLI comparison](docs/cli-upstream-comparison.md) for deliberate compatibility differences.
 
 ## Tree
 
