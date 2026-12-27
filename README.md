@@ -4,7 +4,7 @@
 
 <div align="center">
 
-<p> <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a> <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-0.0.23-crimson.svg" alt="Blood"></a> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-blue.svg" alt="Platform"> <a href="#benchmarks"><img src="https://img.shields.io/badge/agent%20tokens-up%20to%20--99%25-brightgreen.svg" alt="Token savings"></a> <a href="./README.ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-README.ko.md-blue.svg" alt="한국어"></a> </p>
+<p> <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a> <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-0.0.25-crimson.svg" alt="Blood"></a> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-blue.svg" alt="Platform"> <a href="#benchmarks"><img src="https://img.shields.io/badge/agent%20tokens-up%20to%20--99%25-brightgreen.svg" alt="Token savings"></a> <a href="./README.ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-README.ko.md-blue.svg" alt="한국어"></a> </p>
 
 <p> <a href="#quickstart">Quickstart</a> • <a href="#search">Search</a> • <a href="#tree">Tree</a> • <a href="#digest">Digest</a> • <a href="#dependency-graph">Deps / Impact</a> • <a href="#how-it-works">How it works</a> • <a href="#benchmarks">Benchmarks</a> </p>
 
@@ -14,7 +14,7 @@
 
 ## Quickstart
 
-Build with Blood 0.0.23 and Clang 16+ (`curl` fetches the models at runtime):
+Build with Blood 0.0.25 and Clang 16+ (`curl` fetches the models at runtime):
 
 ```bash
 git clone https://github.com/arobida/themble.git && cd themble

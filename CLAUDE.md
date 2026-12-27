@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Development
 
-Blood 0.0.23 workspace: the library is the root package (`package.blood`), the program is `cli/` (`themble_cli.main`), because a fetched package can't wire `std.sys.Host` itself. Tree-sitter, its C shim and the 13 grammars come from `themble_grammars` (https://github.com/arobida/themble-grammars; bump its tag in both manifests), embeddings from `m2v_bd`. Blood packages can't contain symlinks, so never commit one.
+Blood 0.0.25 workspace: the library is the root package (`package.blood`), the program is `cli/` (`themble_cli.main`), because a fetched package can't wire `std.sys.Host` itself. Tree-sitter, its C shim and the 13 grammars come from `themble_grammars` (https://github.com/arobida/themble-grammars; bump its tag in both manifests), embeddings from `m2v_bd`. Blood packages can't contain symlinks, so never commit one.
 
 ```bash
 blood pkg fetch
