@@ -1,4 +1,4 @@
-<!-- Keywords: code search, semantic code search, AI agent, LLM, learned sparse retrieval, embeddings, tree-sitter, AST, dependency graph, impact analysis, Rust, CLI, Claude Code, Codex, Cursor, grep replacement, token reduction, potion-code, model2vec, hybrid search, RRF, build output digest, CI log compression, korean code search, 한글 코드 검색 -->
+<!-- Keywords: code search, semantic code search, AI agent, LLM, learned sparse retrieval, embeddings, tree-sitter, AST, dependency graph, impact analysis, Blood, CLI, Claude Code, Codex, Cursor, grep replacement, token reduction, potion-code, model2vec, hybrid search, RRF, build output digest, CI log compression, korean code search, 한글 코드 검색 -->
 
 <h2 align="center"> themble<br/> Fast and Accurate Code Search for Agents — in Blood<br/> <sub>Replaces grep / cat / read / ls and compresses build & CI output. Up to <b>-99%</b> tokens.</sub> </h2>
 
@@ -62,7 +62,7 @@ For agent integration (Claude Code, Codex, Cursor), see [Agent integration](#age
 
 ## Search
 
-`--lang` accepts case-insensitive language names and extensions. `--path` (alias `--path-filter`) matches a relative file or directory, not an arbitrary substring. The Rust library's `filter_paths` still requires exact file names. In compact output, `sig:` and `preview:` provide context when there is no literal `L<n>:` match.
+`--lang` accepts case-insensitive language names and extensions. `--path` (alias `--path-filter`) matches a relative file or directory, not an arbitrary substring. In compact output, `sig:` and `preview:` provide context when there is no literal `L<n>:` match.
 
 ```bash
 themble search "auth flow" ./my-project --outline    # pass 1: structural overview
@@ -349,6 +349,6 @@ MIT
 
 ## Acknowledgements
 
-- [MinishLab/semble](https://github.com/MinishLab/semble) — original Python implementation by Stéphan Tulkens and Thomas van Dongen. `themble` is a Rust port + superset of their work.
+- [MinishLab/semble](https://github.com/MinishLab/semble) — original Python implementation by Stéphan Tulkens and Thomas van Dongen. `themble` is a Blood port + superset of their work.
 - [Model2Vec](https://github.com/MinishLab/model2vec) and [model2vec-rs](https://github.com/MinishLab/model2vec-rs) — static distillation framework powering the embedder.
 - Embedding model: `minishlab/blink-code-16M-int8`.

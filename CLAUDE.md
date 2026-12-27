@@ -28,6 +28,6 @@ Retrieval quality is tracked on pinned external repos with `python3 scripts/benc
 
 ## Using themble in this repo
 
-In this repo, use `themble` (this project's own binary) for code search, not `semble`; it replaces the global semble rule here.
+In this repo, use `themble` (this project's own binary) for code search.
 
 @AGENTS.md

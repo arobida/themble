@@ -6,7 +6,7 @@
 
 <p>
   <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
-  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/rust-1.75%2B-orange.svg" alt="Rust"></a>
+  <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-0.0.25-crimson.svg" alt="Blood"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-blue.svg" alt="Platform">
   <a href="#%EB%B2%A4%EC%B9%98%EB%A7%88%ED%81%AC"><img src="https://img.shields.io/badge/agent%20tokens-up%20to%20--99%25-brightgreen.svg" alt="Token savings"></a>
   <a href="./README.md"><img src="https://img.shields.io/badge/English-README.md-blue.svg" alt="English"></a>
@@ -24,17 +24,17 @@
 
 </div>
 
-`themble`는 [MinishLab/semble](https://github.com/MinishLab/semble)의 Rust 포팅 + 확장판으로, AI 코딩 에이전트를 위해 설계되었습니다. 에이전트가 필요로 하는 정확한 코드 청크만 반환하고, `ls -R` 대신 토큰이 저렴한 코드베이스 트리를 출력하며, 3 MB CI 로그를 35 KB로 압축합니다. 단일 Rust 바이너리, daemon 없음, API key 없음, GPU 불필요. 학습형 sparse + [Model2Vec](https://github.com/MinishLab/model2vec) 정적 임베딩의 하이브리드 검색에 코드 인식 reranking이 더해지고, 의존성 그래프와 AST 청킹, 빌드 / 테스트 / CI 출력을 위한 `digest` 파이프라인을 함께 제공합니다.
+`themble`는 [MinishLab/semble](https://github.com/MinishLab/semble)의 Blood 포팅 + 확장판으로, AI 코딩 에이전트를 위해 설계되었습니다. 에이전트가 필요로 하는 정확한 코드 청크만 반환하고, `ls -R` 대신 토큰이 저렴한 코드베이스 트리를 출력하며, 3 MB CI 로그를 35 KB로 압축합니다. 단일 바이너리, daemon 없음, API key 없음, GPU 불필요. 학습형 sparse + [Model2Vec](https://github.com/MinishLab/model2vec) 정적 임베딩의 하이브리드 검색에 코드 인식 reranking이 더해지고, 의존성 그래프와 AST 청킹, 빌드 / 테스트 / CI 출력을 위한 `digest` 파이프라인을 함께 제공합니다.
 
 ## 빠른 시작
 
 ```bash
-# Rust 설치 후:
+# Blood 설치 후:
 git clone https://github.com/arobida/themble.git && cd themble
-cargo install --path .
+blood build themble_cli.main --release -o ~/.local/bin/themble
 ```
 
-바이너리는 `~/.cargo/bin/themble`에 설치됩니다. 첫 실행 시 기본 임베딩 모델 `minishlab/blink-code-16M-int8` (\~60 MB)이 HuggingFace에서 자동 다운로드됩니다.
+바이너리는 `~/.local/bin/themble`에 설치됩니다. 첫 실행 시 기본 임베딩 모델 `minishlab/blink-code-16M-int8` (\~60 MB)이 HuggingFace에서 자동 다운로드됩니다.
 
 ```bash
 # 코드베이스 지도 (ls -R 대체)
@@ -313,6 +313,6 @@ MIT
 
 ## Acknowledgements
 
-- [MinishLab/semble](https://github.com/MinishLab/semble) — Stéphan Tulkens, Thomas van Dongen의 원조 Python 구현. `themble`는 그 작업의 Rust 포팅 + 확장판입니다.
+- [MinishLab/semble](https://github.com/MinishLab/semble) — Stéphan Tulkens, Thomas van Dongen의 원조 Python 구현. `themble`는 그 작업의 Blood 포팅 + 확장판입니다.
 - [Model2Vec](https://github.com/MinishLab/model2vec)와 [model2vec-rs](https://github.com/MinishLab/model2vec-rs) — 임베더의 기반 정적 distillation 프레임워크.
 - 임베딩 모델: `minishlab/blink-code-16M-int8`.
