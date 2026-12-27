@@ -1,0 +1,205 @@
+/// Changes one member of a JSON settings file and leaves every other byte alone.
+/// Accepts the comments and trailing commas that editors allow.
+namespace themble_cli
+
+pub struct BadConfig { pub reason: str }
+
+const MAX_DEPTH: u64 = 128
+
+struct Member {
+    key: str
+    /// Where the key's quote starts, and its value starts and ends.
+    from: u64
+    value: u64
+    end: u64
+    /// Just past the comma after the value, if there is one.
+    comma: Option<u64>
+}
+
+fn bad_json(at: u64) -> BadConfig { BadConfig { reason: "it is not valid JSON near byte $at" } }
+
+/// Past white space and comments.
+fn skip_space(s: [u8], from: u64) -> u64 fails { BadConfig } {
+    let at = from
+    while at < s.len() {
+        if s[at] == ' ' || s[at] == '\n' || s[at] == '\r' || s[at] == '\t' {
+            at += 1
+        } else if s[at] == '/' && at + 1 < s.len() && s[at + 1] == '/' {
+            while at < s.len() && s[at] != '\n' { at += 1 }
+        } else if s[at] == '/' && at + 1 < s.len() && s[at + 1] == '*' {
+            let open = at
+            at += 2
+            while !(at + 1 < s.len() && s[at] == '*' && s[at + 1] == '/') {
+                if at >= s.len() { fail bad_json(open) }
+                at += 1
+            }
+            at += 2
+        } else {
+            break
+        }
+    }
+    at
+}
+
+fn skip_string(s: [u8], from: u64) -> u64 fails { BadConfig } {
+    if from >= s.len() || s[from] != '"' { fail bad_json(from) }
+    let at = from + 1
+    while at < s.len() && s[at] != '"' { at += if s[at] == '\\' { 2 } else { 1 } }
+    if at >= s.len() { fail bad_json(from) }
+    at + 1
+}
+
+fn skip_value(s: [u8], from: u64, depth: u64) -> u64 fails { BadConfig } {
+    if from >= s.len() || depth > MAX_DEPTH { fail bad_json(from) }
+    if s[from] == '"' { return skip_string(s, from)? }
+    if s[from] == '{' { return members(s, from, depth)?.1 }
+    if s[from] == '[' {
+        let at = skip_space(s, from + 1)?
+        while at < s.len() && s[at] != ']' {
+            at = skip_space(s, skip_value(s, at, depth + 1)?)?
+            if at < s.len() && s[at] == ',' {
+                at = skip_space(s, at + 1)?
+            } else {
+                break
+            }
+        }
+        if at >= s.len() || s[at] != ']' { fail bad_json(at) }
+        return at + 1
+    }
+    let end = from
+    while end < s.len() && (s[end] >= '0' && s[end] <= '9' || s[end] >= 'a' && s[end] <= 'z' || s[end] == 'E' || s[end] == '+' || s[end] == '-' || s[end] == '.') { end += 1 }
+    match try std.json.Value.parse(std.text.from_utf8_slice(s[from..end]) ?? "") {
+        .Ok(_) => end,
+        .Err(_) => fail bad_json(from),
+    }
+}
+
+/// The members of the object that opens at `open`, and where it ends.
+fn members(s: [u8], open: u64, depth: u64) -> (Vec<Member>, u64) fails { BadConfig } {
+    let out: Vec<Member> = []
+    let at = skip_space(s, open + 1)?
+    while at < s.len() && s[at] != '}' {
+        let from = at
+        let key_end = skip_string(s, from)?
+        let raw = std.text.from_utf8_slice(s[from..key_end]) ?? fail bad_json(from)
+        let key = std.json.decode<str>(raw) ?? fail bad_json(from)
+        let colon = skip_space(s, key_end)?
+        if colon >= s.len() || s[colon] != ':' { fail bad_json(colon) }
+        let value = skip_space(s, colon + 1)?
+        let end = skip_value(s, value, depth + 1)?
+        at = skip_space(s, end)?
+        let comma: Option<u64> = if at < s.len() && s[at] == ',' { .Some(at + 1) } else { .None }
+        out.push(Member { key, from, value, end, comma })
+        let .Some(next) = comma else { break }
+        at = skip_space(s, next)?
+    }
+    if at >= s.len() || s[at] != '}' { fail bad_json(at) }
+    (out, at + 1)
+}
+
+/// Where the whole file's object opens. Checks the rest of the file too.
+fn root_object(s: [u8]) -> u64 fails { BadConfig } {
+    let mark = s.len() >= 3 && s[0] == 0xEF && s[1] == 0xBB && s[2] == 0xBF
+    let open = skip_space(s, if mark { 3 } else { 0 })?
+    if open >= s.len() || s[open] != '{' { fail BadConfig { reason: "it does not hold a JSON object" } }
+    let end = skip_space(s, skip_value(s, open, 0)?)?
+    if end != s.len() { fail bad_json(end) }
+    open
+}
+
+/// The last member named `key`, which is the one JSON readers use.
+fn member_index(all: Vec<Member>, key: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..all.len() { if all[i].key == key { found = .Some(i) } }
+    found
+}
+
+/// The raw text of the value at `path`.
+fn json_get(text: str, path: [str]) -> Option<str> fails { BadConfig } {
+    let s = std.bytes.of_str(text)
+    let at = root_object(s)?
+    let end = s.len()
+    for key in path {
+        if s[at] != '{' { return .None }
+        let (all, _) = members(s, at, 0)?
+        let .Some(i) = member_index(all, key) else { return .None }
+        at = all[i].value
+        end = all[i].end
+    }
+    .Some(text[at..end].clone())
+}
+
+/// `text` with the JSON `value` at `path`, adding the objects that lead to it.
+fn json_set(text: str, path: [str], value: str) -> str fails { BadConfig } {
+    let source = if text.trim().is_empty() { "{}\n" } else { text.clone() }
+    let s = std.bytes.of_str(source)
+    let at = root_object(s)?
+    for depth in 0..path.len() {
+        if s[at] != '{' { fail BadConfig { reason: "its ${std.json.encode(path[depth - 1])} is not an object" } }
+        let (all, _) = members(s, at, 0)?
+        if member_index(all, path[depth]) is .Some(i) {
+            at = all[i].value
+            if depth + 1 == path.len() { return "${source[0..at]}$value${source[all[i].end..]}" }
+        } else {
+            let added = value.clone()
+            loop (d: u64 = path.len() - 1) {
+                if d == depth { break }
+                added = "{${std.json.encode(path[d])}: $added}"
+                continue(d - 1)
+            }
+            let outer = line_indent(source, at)
+            let inner = "$outer  "
+            if !all.is_empty() && own_line(source, all[0].from) { inner = line_indent(source, all[0].from) }
+            let tail = if all.is_empty() { "\n$outer" } else if own_line(source, all[0].from) { "," } else { ",\n$inner" }
+            return "${source[0..at + 1]}\n$inner${std.json.encode(path[depth])}: $added$tail${source[at + 1..]}"
+        }
+    }
+    source
+}
+
+/// `text` without the member at `path`.
+fn json_remove(text: str, path: [str]) -> str fails { BadConfig } {
+    let s = std.bytes.of_str(text)
+    let at = root_object(s)?
+    for depth in 0..path.len() {
+        if s[at] != '{' { return text.clone() }
+        let (all, _) = members(s, at, 0)?
+        let .Some(i) = member_index(all, path[depth]) else { return text.clone() }
+        if depth + 1 < path.len() {
+            at = all[i].value
+            continue
+        }
+        let from = all[i].from
+        let to = all[i].comma ?? all[i].end
+        if own_line(text, from) {
+            // Take the whole line unless something else is on it.
+            let end = to
+            while end < s.len() && (s[end] == ' ' || s[end] == '\t' || s[end] == '\r') { end += 1 }
+            if end < s.len() && s[end] == '\n' {
+                from -= line_indent(text, from).len()
+                to = end + 1
+            }
+        }
+        // The last member leaves a comma before it, which plain JSON does not allow.
+        if all[i].comma.is_none() && i > 0 {
+            if all[i - 1].comma is .Some(c) { return "${text[0..c - 1]}${text[c..from]}${text[to..]}" }
+        }
+        return "${text[0..from]}${text[to..]}"
+    }
+    text.clone()
+}
+
+/// The spaces and tabs that start the line `at` is on.
+fn line_indent(text: str, at: u64) -> str {
+    let start = at
+    while start > 0 && text.byte(start - 1) != '\n' { start -= 1 }
+    let end = start
+    while end < at && (text.byte(end) == ' ' || text.byte(end) == '\t') { end += 1 }
+    text[start..end].clone()
+}
+
+fn own_line(text: str, at: u64) -> bool {
+    let from = at
+    while from > 0 && (text.byte(from - 1) == ' ' || text.byte(from - 1) == '\t') { from -= 1 }
+    from > 0 && text.byte(from - 1) == '\n'
+}

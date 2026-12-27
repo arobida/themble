@@ -208,13 +208,18 @@ themble encode "x" --model minishlab/potion-multilingual-128M
 
 ## MCP server
 
-`themble mcp` gives agents `search` and `find_related` as tools, over stdin and stdout. For Claude Code:
+`themble mcp` gives agents `search` and `find_related` as tools, over stdin and stdout.
 
 ```bash
-claude mcp add themble -- themble mcp
+themble install                # list the agents found; changes nothing
+themble install claude codex   # add the server to these agents' settings
+themble install all            # or to every agent found
+themble uninstall all          # take it out again
 ```
 
-Other agents take the same command, `themble` with the argument `mcp`, in their MCP settings. `repo` defaults to the folder the server starts in, and also accepts `https://` git URLs, which are cloned once and removed when the server stops. The other commands stay CLI-only.
+It knows Claude Code, Codex, Cursor, Gemini CLI, Antigravity, Copilot, VS Code, Windsurf, Zed, opencode, Kilo, Kiro, Cline, Qwen, Grok, Pi, Reasonix, Command Code and ZCode. Only the `themble` entry changes; comments and other settings stay. The previous version of each changed file is kept beside it as `.themble-backup`. The entry uses the full path of the `themble` on your `PATH`, or the one given with `--command`.
+
+For any other agent, set the command to `themble` with the argument `mcp`. `repo` defaults to the folder the server starts in, and also accepts `https://` git URLs, which are cloned once and removed when the server stops. The other commands stay CLI-only.
 
 ## Agent integration
 

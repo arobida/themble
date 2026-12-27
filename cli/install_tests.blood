@@ -1,0 +1,56 @@
+namespace themble_cli
+
+const ENTRY: str = "{\"command\": \"t\"}"
+
+test "an entry goes in and comes out without touching the rest" {
+    for text in [
+        "{}\n",
+        "{\"mcpServers\": {}}",
+        "{\n  // servers\n  \"mcpServers\": {\n    \"a\": {\"command\": \"x\"}, // keep\n  },\n}\n",
+        "{\n\t\"z\": [1, 2.5e3, null, \"}\"],\n\t\"mcpServers\": {\n\t\t\"a\": {}\n\t}\n}",
+        "{\"é\": \"\\\"{\", \"mcpServers\": {\"a\": 1}}",
+        "{ /* } */ \"mcpServers\": { \"a\": 1, }, }",
+    ] {
+        let added = json_set(text, ["mcpServers", "themble"], ENTRY)?
+        let .Some(got) = json_get(added, ["mcpServers", "themble"])? else { fail BadConfig { reason: added } }
+        assert got == ENTRY
+        assert json_set(added, ["mcpServers", "themble"], ENTRY)? == added
+        assert json_get(added, ["mcpServers", "a"])? == json_get(text, ["mcpServers", "a"])?
+        let removed = json_remove(added, ["mcpServers", "themble"])?
+        assert json_get(removed, ["mcpServers", "themble"])?.is_none()
+        assert json_get(removed, ["mcpServers", "a"])? == json_get(text, ["mcpServers", "a"])?
+    }
+    let plain = "{\n  \"mcpServers\": {\n    \"a\": 1\n  }\n}\n"
+    let added = json_set(plain, ["mcpServers", "themble"], ENTRY)?
+    assert added == "{\n  \"mcpServers\": {\n    \"themble\": $ENTRY,\n    \"a\": 1\n  }\n}\n"
+    assert json_remove(added, ["mcpServers", "themble"])? == plain
+}
+
+test "removing the last member drops the comma before it" {
+    assert json_remove("{\"a\": 1, \"b\": 2}", ["b"])? == "{\"a\": 1 }"
+    assert json_remove("{\n  \"a\": 1,\n  \"b\": 2\n}\n", ["b"])? == "{\n  \"a\": 1\n}\n"
+}
+
+test "broken settings are refused" {
+    for text in ["[]", "{", "{\"a\" 1}", "{\"a\": 1} x", "{\"a\": tru}", "{a: 1}", "{\"a\": \"x}", "{/* }", "{\"a\": 1 \"b\": 2}", "{\"mcpServers\": []}", "{,}"] {
+        assert (try json_set(text, ["mcpServers", "themble"], ENTRY)).is_err()
+    }
+}
+
+test "opencode's two layouts" {
+    let a = Agent { id: "opencode", folder: "", program: "", file: "", path: ["mcp", SERVER], shape: .Local }
+    assert json_get(a.edit("{}", .Some("/t"))?, ["mcp", "themble", "enabled"])? == .Some("true")
+    let grouped = a.edit("{\"mcp\": {\"servers\": {}}}", .Some("/t"))?
+    assert json_get(grouped, ["mcp", "servers", "themble", "disabled"])? == .Some("false")
+    assert json_get(a.edit(grouped, .None)?, ["mcp", "servers", "themble"])?.is_none()
+}
+
+test "toml settings keep their comments" {
+    let text = "# mine\nmodel = \"x\" # y\n\n[mcp_servers.a]\ncommand = \"b\"\n"
+    let added = edit_toml(text, .Some("/a \"b\"/t"))?
+    assert added.starts_with(text)
+    assert edit_toml(added, .Some("/a \"b\"/t"))? == added
+    let removed = edit_toml(added, .None)?
+    assert removed.trim() == text.trim()
+    assert (try edit_toml("a = = 1", .None)).is_err()
+}

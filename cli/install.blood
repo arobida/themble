@@ -1,0 +1,228 @@
+/// `themble install` and `themble uninstall`: the `themble mcp` entry in coding agents' settings.
+namespace themble_cli
+
+const SERVER: str = "themble"
+
+/// What an agent's settings call a server that is started as a command.
+@derive(Copy, Eq)
+enum Shape { Plain, Typed, Local, Nested, Toml }
+
+struct Agent {
+    id: str
+    /// Existing means that the agent is installed; empty if only `program` tells.
+    folder: str
+    program: str
+    file: str
+    path: Vec<str>
+    shape: Shape
+}
+
+fn agents() -> Vec<Agent> needs { std.sys.Env, std.sys.Fs } fails { BadConfig } {
+    let .Some(home) = std.sys.Env.var("HOME") else { fail BadConfig { reason: "HOME is not set" } }
+    if !std.path.is_abs(home) { fail BadConfig { reason: "HOME is not a full path" } }
+    let config = std.path.join(home, ".config")
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(x) && std.path.is_abs(x) { config = x }
+    let code = if std.sys.Fs.exists("$home/Library") ?? false { "$home/Library/Application Support/Code/User" } else { "$config/Code/User" }
+    let all = [
+        agent("claude", "$home/.claude", "$home/.claude.json", "mcpServers", .Typed),
+        agent("codex", "$home/.codex", "$home/.codex/config.toml", "mcp_servers", .Toml),
+        agent("cursor", "$home/.cursor", "$home/.cursor/mcp.json", "mcpServers", .Typed),
+        agent("gemini", "$home/.gemini", "$home/.gemini/settings.json", "mcpServers", .Typed),
+        agent("antigravity", "$home/.gemini/antigravity-cli", "$home/.gemini/config/mcp_config.json", "mcpServers", .Typed),
+        agent("copilot", "$home/.copilot", "$home/.copilot/mcp-config.json", "mcpServers", .Plain),
+        agent("vscode", "", "$code/mcp.json", "servers", .Typed),
+        agent("windsurf", "$home/.codeium/windsurf", "$home/.codeium/windsurf/mcp_config.json", "mcpServers", .Plain),
+        agent("zed", "$home/.config/zed", "$home/.config/zed/settings.json", "context_servers", .Plain),
+        agent("opencode", "$config/opencode", jsonc_or_json("$config/opencode/opencode"), "mcp", .Local),
+        agent("kilo", "$config/kilo", jsonc_or_json("$config/kilo/kilo"), "mcp", .Local),
+        agent("kiro", "$home/.kiro", "$home/.kiro/settings/mcp.json", "mcpServers", .Typed),
+        agent("cline", "$home/.cline", "$home/.cline/data/settings/cline_mcp_settings.json", "mcpServers", .Nested),
+        agent("qwen", "$home/.qwen", "$home/.qwen/settings.json", "mcpServers", .Typed),
+        agent("grok", "$home/.grok", "$home/.grok/config.toml", "mcp_servers", .Toml),
+        agent("pi", "$home/.pi", "$home/.pi/agent/mcp.json", "mcpServers", .Plain),
+        agent("reasonix", "$config/reasonix", "$home/.reasonix/config.json", "mcpServers", .Plain),
+        agent("commandcode", "$home/.commandcode", "$home/.commandcode/mcp.json", "mcpServers", .Plain),
+        agent("zcode", "$home/.zcode", "$home/.zcode/cli/config.json", "mcp", .Typed),
+    ]
+    for a in mut all {
+        if a.id == "vscode" { a.program = "code" }
+        if a.id == "zcode" { a.path = ["mcp", "servers", SERVER] }
+    }
+    all
+}
+
+fn agent(id: str, folder: str, file: str, key: str, shape: Shape) -> Agent {
+    Agent { id: id.clone(), folder: folder.clone(), program: "", file: file.clone(), path: [key.clone(), SERVER.clone()], shape }
+}
+
+fn jsonc_or_json(base: str) -> str needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists("$base.jsonc") ?? false) && (std.sys.Fs.exists("$base.json") ?? false) { return "$base.json" }
+    "$base.jsonc"
+}
+
+fn Agent.detected(a: Agent) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if !a.program.is_empty() { return std.sys.which(a.program, .AllowScripts).is_some() }
+    std.sys.Fs.exists(a.folder) ?? false
+}
+
+fn Agent.entry(a: Agent, command: str, grouped: bool) -> str {
+    let c = std.json.encode(command)
+    match a.shape {
+        .Plain => "{\"command\": $c, \"args\": [\"mcp\"]}",
+        .Typed => "{\"type\": \"stdio\", \"command\": $c, \"args\": [\"mcp\"]}",
+        .Nested => "{\"transport\": {\"type\": \"stdio\", \"command\": $c, \"args\": [\"mcp\"]}}",
+        .Local => "{\"type\": \"local\", \"command\": [$c, \"mcp\"], ${if grouped { "\"disabled\": false" } else { "\"enabled\": true" }}}",
+        .Toml => "",
+    }
+}
+
+/// The settings with the entry added, or removed when `command` is `None`.
+fn Agent.edit(a: Agent, text: str, command: Option<str>) -> str fails { BadConfig } {
+    if a.shape == .Toml { return edit_toml(text, command)? }
+    if command.is_none() && text.trim().is_empty() { return text.clone() }
+    // Newer opencode versions group servers under `mcp.servers`.
+    let grouped = a.shape == .Local && !text.trim().is_empty() && json_get(text, ["mcp", "servers"])?.is_some()
+    let path: Vec<str> = if grouped { ["mcp", "servers", SERVER.clone()] } else { a.path.clone() }
+    let .Some(c) = command else { return json_remove(text, path)? }
+    json_set(text, path, a.entry(c, grouped))?
+}
+
+fn edit_toml(text: str, command: Option<str>) -> str fails { BadConfig } {
+    let key = "mcp_servers.$SERVER"
+    try {
+        let old = toml.parse(text)?
+        let present = if old.get("mcp_servers") is .Some(t) { t.get(SERVER).is_some() } else { false }
+        let .Some(c) = command else { return if present { toml.delete_path(text, key)? } else { text.clone() } }
+        let named = toml.set_value(text, "$key.command", toml.format_toml_string(c))?
+        toml.set_value(named, "$key.args", "[\"mcp\"]")?
+    } catch {
+        toml.Error { line, msg, .. } => fail BadConfig { reason: "line $line: $msg" },
+        _ => fail BadConfig { reason: "its mcp_servers table can't be edited" },
+    }
+}
+
+/// The file a chain of symbolic links ends at, so that saving keeps the links.
+fn follow_links(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, BadConfig } {
+    let at = path.clone()
+    for _ in 0..16 {
+        let stat = std.sys.Fs.lstat(at) catch {
+            std.sys.IoError { kind: .NotFound, .. } => return at,
+            e => fail e,
+        }
+        if stat.kind != .Symlink { return at }
+        let to = std.sys.Fs.read_link(at)?
+        at = if std.path.is_abs(to) { to } else { std.path.join(std.path.parent(at) ?? "/", to) }
+    }
+    fail BadConfig { reason: "it is a loop of links" }
+}
+
+/// Replaces `path` in one step. Only `mode` may read it at any point, as settings hold secrets.
+fn save_file(path: str, text: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let temp = "$path.themble-new"
+    if std.sys.Fs.exists(temp)? { std.sys.Fs.remove(temp)? }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(temp), .CreateNew, mode)?
+    try {
+        std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+        std.sys.Fs.sync(fd, .Stable)?
+    } catch {
+        e => {
+            std.sys.Fs.close(move fd) ?? ()
+            std.sys.Fs.remove(temp) ?? ()
+            fail e
+        }
+    }
+    std.sys.Fs.close(move fd)?
+    std.sys.Fs.rename(temp, path)?
+}
+
+/// Edits one agent's settings; returns whether they changed.
+fn Agent.apply(a: Agent, command: Option<str>) -> bool needs { std.sys.Fs } fails { std.sys.IoError, BadConfig } {
+    let file = follow_links(a.file)?
+    let exists = std.sys.Fs.exists(file)?
+    if !exists && command.is_none() { return false }
+    let mode: u32 = if exists { std.sys.Fs.stat(file)?.mode.to_u32() & 0o777 } else { 0o600 }
+    let old = if exists { std.sys.Fs.read_text(file) catch { std.Malformed { .. } => fail BadConfig { reason: "it is not UTF-8 text" }, e => fail e } } else { "" }
+    let new = a.edit(old, command)?
+    if new == old { return false }
+    if exists {
+        save_file("$file.themble-backup", old, mode)?
+    } else {
+        std.sys.Fs.make_dir_all(std.path.parent(file) ?? "/")?
+    }
+    save_file(file, new, mode)?
+    true
+}
+
+/// The full path of a themble that has the `mcp` command. Desktop agents don't see the shell's PATH.
+fn server_command(given: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { BadConfig } {
+    let path = given.clone()
+    if path.is_empty() {
+        let .Some(found) = std.sys.which("themble", .BinaryOnly) else { fail BadConfig { reason: "themble is not on your PATH; name it with --command /full/path/themble" } }
+        path = found
+    }
+    if !std.path.is_abs(path) { fail BadConfig { reason: "$path is not a full path" } }
+    let check = std.sys.command(path)
+    check.args = ["help", "mcp"]
+    check.timeout_ns = 10000000000
+    let ok = try { std.sys.Process.run(check)?.stdout.starts_with("Usage: themble mcp") } catch { std.sys.IoError { .. } => false, std.sys.Nonzero { .. } => false }
+    if !ok { fail BadConfig { reason: "$path has no `mcp` command, so it may be an older themble; name another with --command /full/path/themble" } }
+    path
+}
+
+struct InstallArgs { names: Vec<str>, command: str }
+
+fn parse_install(a: [str]) -> Option<InstallArgs> {
+    let out = InstallArgs { names: [], command: "" }
+    loop (i: u64 = 1) {
+        if i >= a.len() { break }
+        if a[i] == "--command" && a[0] == "install" && i + 1 < a.len() {
+            out.command = a[i + 1].clone()
+            continue(i + 2)
+        }
+        if a[i].starts_with("-") { return .None }
+        out.names.push(a[i].clone())
+        continue(i + 1)
+    }
+    .Some(out)
+}
+
+fn install_cli(a: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let adding = a[0] == "install"
+    let .Some(args) = parse_install(a) else { return themble.cli_help(a[0]) + 2 }
+    try {
+        let all = agents()?
+        let chosen: Vec<Agent> = []
+        if args.names.is_empty() {
+            let found = [x.id.clone() for x in all if x.detected()]
+            std.sys.Stdio.eprintln("Agents found: ${if found.is_empty() { "none" } else { std.text.join(found, " ") }}")
+            std.sys.Stdio.eprintln("Nothing changed. Name the agents to ${a[0]}, or use: themble ${a[0]} all")
+            return 2
+        }
+        for name in args.names {
+            if name == "all" {
+                for x in all { if !adding || x.detected() { chosen.push(x.clone()) } }
+            } else {
+                let known = [x.clone() for x in all if x.id == name]
+                if known.is_empty() { fail BadConfig { reason: "unknown agent $name; known: ${std.text.join([x.id.clone() for x in all], " ")}" } }
+                chosen.append_move(move known)
+            }
+        }
+        let command: Option<str> = if adding { .Some(server_command(args.command)?) } else { .None }
+        if command is .Some(c) { std.sys.Stdio.eprintln("Server: $c mcp") }
+        let failed = false
+        for x in chosen {
+            try {
+                let changed = x.apply(command)?
+                let word = if !changed { "no change" } else if adding { "added" } else { "removed" }
+                if changed || adding || args.names != ["all"] { std.sys.Stdio.eprintln("${x.id}: $word (${x.file})") }
+            } catch {
+                BadConfig { reason } => { failed = true; std.sys.Stdio.eprintln("${x.id}: skipped ${x.file}: $reason") }
+                std.sys.IoError { kind, .. } => { failed = true; std.sys.Stdio.eprintln("${x.id}: skipped ${x.file}: $kind") }
+            }
+        }
+        std.sys.Stdio.eprintln("Restart the agents to pick up changes. Each changed file has a .themble-backup copy beside it.")
+        if failed { 1 } else { 0 }
+    } catch {
+        BadConfig { reason } => { std.sys.Stdio.eprintln("themble ${a[0]}: $reason"); 1 }
+    }
+}

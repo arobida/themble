@@ -12,6 +12,7 @@ pub fn main() -> u8 {
             if raw[i] == "-h" || raw[i] == "--help" { return themble.cli_help(cmd) }
         }
         if cmd == "mcp" { return mcp_cli(raw) }
+        if cmd == "install" || cmd == "uninstall" { return install_cli(raw) }
         let .Some(remote) = themble.remote_args(raw) else { return 1 }
         defer { if remote.temp is .Some(dir) { std.sys.Fs.remove_tree(dir) ?? () } }
         let a = remote.args
