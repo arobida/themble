@@ -1,0 +1,162 @@
+/// `themble upgrade`: run the verified curl installer for this binary.
+namespace themble_cli
+
+const UPGRADE_INSTALLER_URL: str = "https://github.com/arobida/themble/releases/latest/download/install.sh"
+
+@derive(Eq)
+struct UpgradeArgs {
+    check: bool
+    force: bool
+    version: str
+    bin_dir: str
+    repo: str
+}
+
+fn parse_upgrade(a: [str]) -> Option<UpgradeArgs> {
+    let out = UpgradeArgs { check: false, force: false, version: "", bin_dir: "", repo: "" }
+    loop (i: u64 = 1) {
+        if i >= a.len() { break }
+        let arg = a[i]
+        if arg == "--check" {
+            out.check = true
+            continue(i + 1)
+        }
+        if arg == "--force" {
+            out.force = true
+            continue(i + 1)
+        }
+        if arg == "--version" && i + 1 < a.len() && !a[i + 1].is_empty() {
+            out.version = a[i + 1].clone()
+            continue(i + 2)
+        }
+        if arg.starts_with("--version=") && arg.len() > 10 {
+            out.version = arg[10..arg.len()].clone()
+            continue(i + 1)
+        }
+        if arg == "--bin-dir" && i + 1 < a.len() && !a[i + 1].is_empty() {
+            out.bin_dir = a[i + 1].clone()
+            continue(i + 2)
+        }
+        if arg.starts_with("--bin-dir=") && arg.len() > 10 {
+            out.bin_dir = arg[10..arg.len()].clone()
+            continue(i + 1)
+        }
+        if arg == "--repo" && i + 1 < a.len() && !a[i + 1].is_empty() {
+            out.repo = a[i + 1].clone()
+            continue(i + 2)
+        }
+        if arg.starts_with("--repo=") && arg.len() > 7 {
+            out.repo = arg[7..arg.len()].clone()
+            continue(i + 1)
+        }
+        return .None
+    }
+    .Some(out)
+}
+
+fn upgrade_installer_args(a: UpgradeArgs, self_dir: str) -> Vec<str> {
+    let args: Vec<str> = []
+    if a.check { args.push("--check") }
+    if a.force { args.push("--force") }
+    if !a.version.is_empty() {
+        args.push("--version")
+        args.push(a.version.clone())
+    }
+    if !a.repo.is_empty() {
+        args.push("--repo")
+        args.push(a.repo.clone())
+    }
+    if !a.bin_dir.is_empty() {
+        args.push("--bin-dir")
+        args.push(a.bin_dir.clone())
+    } else if !self_dir.is_empty() {
+        args.push("--bin-dir")
+        args.push(self_dir.clone())
+    }
+    args
+}
+
+fn upgrade_cli(a: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let .Some(args) = parse_upgrade(a) else {
+        std.sys.Stdio.eprintln("Usage: themble upgrade [--check] [--version VERSION] [--bin-dir DIR] [--force] [--repo OWNER/REPO]")
+        return 2
+    }
+    let self_dir = if args.bin_dir.is_empty() && std.sys.Env.var_non_empty("THEMBLE_INSTALL_DIR").is_none() {
+        let path = std.sys.Process.self_path() catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("Could not locate this binary; using the installer's default target")
+                ""
+            },
+        }
+        if path.is_empty() {
+            ""
+        } else {
+            let resolved = std.sys.Fs.resolve(path) ?? path
+            std.path.parent(resolved) ?? ""
+        }
+    } else {
+        ""
+    }
+    let installer_args = upgrade_installer_args(args, self_dir)
+    let temp = std.test.TempDir.with_prefix("themble-upgrade") catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("Could not create a temporary directory")
+            return 1
+        },
+    }
+    defer temp.close_quiet()
+    let script = std.path.join(temp.path(), "install.sh")
+    let downloaded = try {
+        std.sys.Process.run_status(std.sys.Command {
+            program: "curl",
+            args: ["-fsSL", "--proto", "=https", "--tlsv1.2", UPGRADE_INSTALLER_URL, "-o", script.clone()],
+            cwd: ".", stdout: .Inherit, stderr: .Inherit, timeout_ns: 0,
+        })?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("Could not launch curl; install curl and retry")
+            return 1
+        },
+    }
+    let download_ok = match downloaded.status {
+        .Code { code: 0 } => true,
+        _ => false,
+    }
+    if !download_ok {
+        std.sys.Stdio.eprintln("Could not download the themble installer")
+        return 1
+    }
+    let run_args: Vec<str> = [script]
+    for arg in installer_args { run_args.push(arg.clone()) }
+    let ran = try {
+        std.sys.Process.run_status(std.sys.Command {
+            program: "sh",
+            args: move run_args,
+            cwd: ".", stdout: .Inherit, stderr: .Inherit, timeout_ns: 0,
+        })?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("Could not run the downloaded installer")
+            return 1
+        },
+    }
+    match ran.status {
+        .Code { code } => code,
+        .Signal { .. } => 1,
+        .Unknown => 1,
+    }
+}
+
+test "upgrade arguments map to installer options" {
+    let base = UpgradeArgs { check: false, force: false, version: "", bin_dir: "", repo: "" }
+    assert parse_upgrade(["upgrade"]) == .Some(base.clone())
+    assert parse_upgrade(["upgrade", "--check", "--force", "--version", "0.18.0", "--bin-dir", "/tmp/bin", "--repo", "a/b"]) ==
+        .Some(UpgradeArgs { check: true, force: true, version: "0.18.0", bin_dir: "/tmp/bin", repo: "a/b" })
+    assert parse_upgrade(["upgrade", "--version=0.18.0", "--bin-dir=/tmp/bin", "--repo=a/b"]) ==
+        .Some(UpgradeArgs { check: false, force: false, version: "0.18.0", bin_dir: "/tmp/bin", repo: "a/b" })
+    assert parse_upgrade(["upgrade", "--unknown"]).is_none()
+    assert parse_upgrade(["upgrade", "--version"]).is_none()
+    assert upgrade_installer_args(base, "/opt/themble") == ["--bin-dir", "/opt/themble"]
+    let chosen = UpgradeArgs { check: false, force: false, version: "", bin_dir: "/tmp/bin", repo: "" }
+    assert upgrade_installer_args(chosen, "/opt/themble") == ["--bin-dir", "/tmp/bin"]
+}

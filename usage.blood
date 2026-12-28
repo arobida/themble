@@ -17,6 +17,7 @@ fn usage_for(command: str) -> Option<str> {
         "mcp" => .Some(""),
         "install" => .Some("[AGENT...|all] [--command THEMBLE]"),
         "uninstall" => .Some("[AGENT...|all]"),
+        "upgrade" => .Some("[--check] [--version VERSION] [--bin-dir DIR] [--force] [--repo OWNER/REPO]"),
         _ => .None,
     }
 }
@@ -25,7 +26,7 @@ fn cli_help(command: str) -> u8 needs { std.sys.Stdio } {
     let out = std.bytes.Bytes.new()
     if command == "" {
         out.push_str("Usage: themble <COMMAND>\n\n")
-        for name in ["search", "find-related", "deps", "impact", "find-pattern", "plan", "savings", "file-types", "clear", "tree", "encode", "digest", "mcp", "install", "uninstall"] {
+        for name in ["search", "find-related", "deps", "impact", "find-pattern", "plan", "savings", "file-types", "clear", "tree", "encode", "digest", "mcp", "install", "uninstall", "upgrade"] {
             if usage_for(name) is .Some(args) { out.push_str("  $name $args\n") }
         }
     } else if command == "--version" || command == "-V" {

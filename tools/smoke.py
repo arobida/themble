@@ -18,6 +18,7 @@ def run(*args, stdin=None):
 
 
 def check(root):
+    assert "Usage: themble upgrade" in run("help", "upgrade")
     subprocess.run(["git", "init", "-q", root], check=True)
     (root / ".gitignore").write_text("ignored.py\n")
     (root / "ignored.py").write_text("def hidden(): pass\n")

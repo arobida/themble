@@ -36,7 +36,7 @@ macOS(Apple silicon) 또는 Linux(`x86_64` / `arm64`)에서 최신 릴리스를 
 curl -fsSL https://github.com/arobida/themble/releases/latest/download/install.sh | sh
 ```
 
-설치 프로그램은 릴리스 SHA-256 체크섬을 검증합니다. `PATH`에 있는 `themble`을 업그레이드하고, 없으면 `~/.local/bin`에 설치합니다. 같은 명령을 다시 실행하면 업그레이드됩니다. `--bin-dir DIR`, `--version VERSION`, `--check` 옵션을 사용할 수 있습니다.
+설치 프로그램은 릴리스 SHA-256 체크섬을 검증합니다. `PATH`에 있는 `themble`을 업그레이드하고, 없으면 `~/.local/bin`에 설치합니다. 같은 명령을 다시 실행하거나 `themble upgrade`를 실행하면 업그레이드됩니다. `themble upgrade --check`는 설치 없이 새 버전을 확인합니다. `--bin-dir DIR`, `--version VERSION`, `--force` 옵션을 사용할 수 있습니다.
 
 ### 소스 빌드
 

@@ -22,7 +22,14 @@ Install the latest release on macOS (Apple silicon) or Linux (`x86_64` / `arm64`
 curl -fsSL https://github.com/arobida/themble/releases/latest/download/install.sh | sh
 ```
 
-The installer verifies the release SHA-256 checksum. It upgrades the `themble` already on your `PATH`, or installs to `~/.local/bin` when themble is not installed. Re-run the same command to upgrade. Use `--bin-dir DIR` to choose another target, `--version VERSION` to pin a release, or `--check` to check for an update.
+The installer verifies the release SHA-256 checksum. It upgrades the `themble` already on your `PATH`, or installs to `~/.local/bin` when themble is not installed. Re-run the same command to upgrade, or use the CLI command:
+
+```bash
+themble upgrade          # upgrade this binary
+themble upgrade --check  # check without installing
+```
+
+Use `--bin-dir DIR` to choose another target, `--version VERSION` to pin a release, or `--force` to reinstall. `themble upgrade` accepts the same options and downloads the same verified installer.
 
 ```bash
 curl -fsSL https://github.com/arobida/themble/releases/latest/download/install.sh -o install.sh

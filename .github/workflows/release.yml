@@ -1,5 +1,9 @@
 name: release
 
+# Linux archives build on GitHub-hosted runners. Build the macOS arm64 archive
+# on Apple Silicon with tools/release.sh, then upload it with the release's
+# SHA256SUMS.txt. Hosted macOS runners are unavailable to this repository.
+
 on:
   push:
     tags:
@@ -38,9 +42,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            platform: macos-arm64
-            blood_sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
           - os: ubuntu-24.04
             platform: linux-x86_64
             blood_sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
@@ -108,7 +109,7 @@ jobs:
           set -euo pipefail
           cd dist
           cat ./*.sha256 > SHA256SUMS.txt
-          [ "$(wc -l < SHA256SUMS.txt)" -eq 3 ]
+          [ "$(wc -l < SHA256SUMS.txt)" -eq 2 ]
           sha256sum -c SHA256SUMS.txt
           if [ -f ../install.sh ]; then
             cp ../install.sh ./install.sh
