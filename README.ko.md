@@ -28,10 +28,23 @@
 
 ## 빠른 시작
 
+### 설치 / 업그레이드
+
+macOS(Apple silicon) 또는 Linux(`x86_64` / `arm64`)에서 최신 릴리스를 설치합니다:
+
+```bash
+curl -fsSL https://github.com/arobida/themble/releases/latest/download/install.sh | sh
+```
+
+설치 프로그램은 릴리스 SHA-256 체크섬을 검증합니다. `PATH`에 있는 `themble`을 업그레이드하고, 없으면 `~/.local/bin`에 설치합니다. 같은 명령을 다시 실행하면 업그레이드됩니다. `--bin-dir DIR`, `--version VERSION`, `--check` 옵션을 사용할 수 있습니다.
+
+### 소스 빌드
+
 ```bash
 # Blood 설치 후:
 git clone https://github.com/arobida/themble.git && cd themble
-blood build themble_cli.main --release -o ~/.local/bin/themble
+blood pkg fetch
+blood --frozen build themble_cli.main --release -o ~/.local/bin/themble
 ```
 
 바이너리는 `~/.local/bin/themble`에 설치됩니다. 첫 실행 시 기본 임베딩 모델 `minishlab/blink-code-16M-int8` (\~60 MB)이 HuggingFace에서 자동 다운로드됩니다.

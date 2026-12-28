@@ -1,0 +1,119 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and upload to its GitHub release
+        required: true
+        default: v0.18.0
+
+permissions:
+  contents: write
+
+env:
+  BLOOD_VERSION: "0.0.25"
+
+jobs:
+  installer-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test installer
+        run: |
+          sh -n install.sh
+          sh -n tools/release.sh
+          sh -n tools/install_test.sh
+          sh tools/install_test.sh
+
+  build:
+    needs: installer-test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: macos-arm64
+            blood_sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+            blood_sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+            blood_sha256: 68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Install clang
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang
+
+      - name: Install Blood
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="blood-${BLOOD_VERSION}-${{ matrix.platform }}.tar.gz"
+          mkdir -p "$RUNNER_TEMP/blood"
+          curl -fsSL --proto '=https' --tlsv1.2 \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/$archive" \
+            -o "$RUNNER_TEMP/$archive"
+          if command -v sha256sum >/dev/null 2>&1; then
+            printf '%s  %s\n' "${{ matrix.blood_sha256 }}" "$RUNNER_TEMP/$archive" | sha256sum -c -
+          else
+            printf '%s  %s\n' "${{ matrix.blood_sha256 }}" "$RUNNER_TEMP/$archive" | shasum -a 256 -c -
+          fi
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/blood"
+          "$RUNNER_TEMP/blood/blood" --version
+          printf '%s\n' "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      - name: Build release archive
+        run: sh tools/release.sh "${TAG#v}" "${{ matrix.platform }}" "$RUNNER_TEMP/dist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: themble-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/dist/*.tar.gz
+            ${{ runner.temp }}/dist/*.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: themble-*
+          path: dist
+          merge-multiple: true
+      - name: Publish release assets
+        run: |
+          set -euo pipefail
+          cd dist
+          cat ./*.sha256 > SHA256SUMS.txt
+          [ "$(wc -l < SHA256SUMS.txt)" -eq 3 ]
+          sha256sum -c SHA256SUMS.txt
+          if [ -f ../install.sh ]; then
+            cp ../install.sh ./install.sh
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "themble $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" ./*.tar.gz ./SHA256SUMS.txt --clobber
+          if [ -f ./install.sh ]; then
+            gh release upload "$TAG" ./install.sh --clobber
+          fi

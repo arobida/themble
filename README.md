@@ -14,21 +14,40 @@
 
 ## Quickstart
 
-Build with Blood 0.0.25 and Clang 16+ (`curl` fetches the models at runtime):
+### Install or upgrade
+
+Install the latest release on macOS (Apple silicon) or Linux (`x86_64` / `arm64`):
+
+```bash
+curl -fsSL https://github.com/arobida/themble/releases/latest/download/install.sh | sh
+```
+
+The installer verifies the release SHA-256 checksum. It upgrades the `themble` already on your `PATH`, or installs to `~/.local/bin` when themble is not installed. Re-run the same command to upgrade. Use `--bin-dir DIR` to choose another target, `--version VERSION` to pin a release, or `--check` to check for an update.
+
+```bash
+curl -fsSL https://github.com/arobida/themble/releases/latest/download/install.sh -o install.sh
+sh install.sh --bin-dir ~/.local/bin --version 0.18.0
+```
+
+On first run, the default embedding model `minishlab/blink-code-16M-int8` and sparse model `minishlab/shimmer` are downloaded from HuggingFace via `curl`.
+
+### Build from source
+
+Build with Blood 0.0.25 and Clang 16+:
 
 ```bash
 git clone https://github.com/arobida/themble.git && cd themble
 blood pkg fetch
-blood build themble_cli.main --release -o themble
+blood --frozen build themble_cli.main --release -o themble
 ```
 
-Put `./themble` on your `PATH`. On first run, the default embedding model `minishlab/blink-code-16M-int8` and sparse model `minishlab/shimmer` are downloaded from HuggingFace via `curl`.
+Put `./themble` on your `PATH`.
 
 To use themble as a Blood library, add it to your `package.blood`, then run `blood pkg lock`:
 
 ```blood
     deps: [
-        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.17.0" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.18.0" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.4.0" }, allow_ffi: true }
     ]
     grants: [
