@@ -355,6 +355,6 @@ case :${PATH:-}: in
     *":$target_dir:"*) ;;
     *)
         printf '\nAdd %s to your PATH:\n' "$target_dir"
-        printf '  export PATH="%s:$PATH"\n' "$target_dir"
+        printf "  export PATH=\"%s:\$PATH\"\n" "$target_dir"
         ;;
 esac

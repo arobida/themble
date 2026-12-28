@@ -3,7 +3,7 @@
 
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 installer=$root/install.sh
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/themble-install-test.XXXXXX") || exit 2
 cleanup() {
@@ -159,7 +159,7 @@ cp "$tmp/evil/evil.tar.gz" "$tmp/evil/themble-0.18.0-$platform.tar.gz"
 digest=$(sha256 "$tmp/evil/themble-0.18.0-$platform.tar.gz")
 printf '%s  %s\n' "$digest" "themble-0.18.0-$platform.tar.gz" > "$tmp/evil/SHA256SUMS.txt"
 # The extra member is safe because it is relative; add a parent member too.
-tar -czf "$tmp/evil/unsafe.tar.gz" -C "$tmp/evil/stage" themble \
+tar -czPf "$tmp/evil/unsafe.tar.gz" -C "$tmp/evil/stage" themble \
     -C "$tmp/evil/stage" ../escape
 cp "$tmp/evil/unsafe.tar.gz" "$tmp/evil/themble-0.18.0-$platform.tar.gz"
 digest=$(sha256 "$tmp/evil/themble-0.18.0-$platform.tar.gz")

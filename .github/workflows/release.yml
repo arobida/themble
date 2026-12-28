@@ -24,6 +24,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test installer
         run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          shellcheck -x install.sh tools/release.sh tools/install_test.sh
           sh -n install.sh
           sh -n tools/release.sh
           sh -n tools/install_test.sh

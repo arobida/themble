@@ -30,7 +30,7 @@ case $version in
         ;;
 esac
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
 package_version=$(awk -F'"' '/^[[:space:]]*version:/ { print $2; exit }' cli/package.blood)
