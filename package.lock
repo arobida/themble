@@ -51,10 +51,10 @@ Lock {
     LockedDep {
       name: "themble_grammars"
       url: "https://github.com/arobida/themble-grammars.git"
-      version: "0.3.0"
-      ref: "refs/tags/v0.3.0"
-      commit: "6ccb7b1981fcf7c833ce25e78cc9d1e85d9b6ae1"
-      hash: "blake3:6a4f9d1beca784806c666aeda5abba32dec7164e7dc9a44ab0c7cc50938a74de"
+      version: "0.4.0"
+      ref: "refs/tags/v0.4.0"
+      commit: "b5b8a7c26bac97f1ef7d92226fdb2b9d347d9c6e"
+      hash: "blake3:b6433d3cdab8a401dbf0d6b62cd3c19f5140b79130451cc739b5f32eb6d36ce8"
       allow_ffi: true
     }
     LockedDep {

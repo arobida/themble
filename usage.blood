@@ -29,7 +29,7 @@ fn cli_help(command: str) -> u8 needs { std.sys.Stdio } {
             if usage_for(name) is .Some(args) { out.push_str("  $name $args\n") }
         }
     } else if command == "--version" || command == "-V" {
-        out.push_str("themble 0.12.0 (Blood)\n")
+        out.push_str("themble 0.15.0 (Blood)\n")
     } else if usage_for(command) is .Some(args) {
         out.push_str("Usage: themble $command $args\n")
     } else {

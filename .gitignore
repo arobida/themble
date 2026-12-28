@@ -5,3 +5,5 @@
 .dibs/
 __pycache__/
 /.claude/skills/blood
+/themble_cli
+.DS_Store
