@@ -1,0 +1,142 @@
+namespace themble
+
+fn graph_symbol(f: GraphFile, kind: str, name: str) -> bool {
+    for s in f.symbols {
+        if s.kind == kind && s.name == name { return true }
+    }
+    false
+}
+
+fn chunk_symbol(chunks: Vec<Chunk>, name: str) -> bool {
+    for c in chunks {
+        for s in c.symbols {
+            if s.name == .Some(name.clone()) { return true }
+        }
+    }
+    false
+}
+
+fn joined(chunks: Vec<Chunk>) -> str {
+    let text: str = ""
+    for c in chunks { text.push(c.content) }
+    text
+}
+
+test "graph extracts C# namespaces types members and usings" {
+    provide { themble_grammars.TreeSitter } {
+        let source = "using System;\nusing Json = System.Text.Json;\nnamespace Demo {\npublic class Foo {\nprivate int x;\npublic Foo() {}\npublic int Bar(int y) { return x + y; }\n}\npublic interface IThing { void Do(); }\npublic enum Color { Red }\npublic struct Point { public int X; }\n}\n"
+        let .Some(f) = graph_extract("Demo.cs", "csharp", source) else { assert false; return }
+        assert f.package_name == .Some("Demo")
+        for (kind, name) in [("namespace", "Demo"), ("class", "Foo"), ("field", "x"), ("constructor", "Foo"), ("method", "Bar"), ("interface", "IThing"), ("method", "Do"), ("enum", "Color"), ("struct", "Point"), ("field", "X")] {
+            assert graph_symbol(f, kind, name)
+        }
+        assert f.raw_imports.contains("System")
+        assert f.raw_imports.contains("System.Text.Json")
+    }
+}
+
+test "graph extracts Bash functions and sourced files" {
+    provide { themble_grammars.TreeSitter } {
+        let source = "#!/bin/bash\nsource ./lib.sh\n. ./other.sh\nfoo() { echo foo; }\nfunction bar { echo bar; }\n"
+        let .Some(f) = graph_extract("script.sh", "bash", source) else { assert false; return }
+        assert graph_symbol(f, "function", "foo")
+        assert graph_symbol(f, "function", "bar")
+        assert f.raw_imports.contains("./lib.sh")
+        assert f.raw_imports.contains("./other.sh")
+    }
+}
+
+test "graph extracts Lua functions and require calls" {
+    provide { themble_grammars.TreeSitter } {
+        let source = "local M = require(\"module\")\nlocal x = require \"other\"\nfunction M.foo(a) return a end\nlocal function bar() end\n"
+        let .Some(f) = graph_extract("init.lua", "lua", source) else { assert false; return }
+        assert graph_symbol(f, "function", "M.foo")
+        assert graph_symbol(f, "function", "bar")
+        assert f.raw_imports.contains("module")
+        assert f.raw_imports.contains("other")
+    }
+}
+
+test "graph extracts Scala package imports and definitions" {
+    provide { themble_grammars.TreeSitter } {
+        let source = "package demo\nimport scala.collection.mutable\nimport scala.util.{Try, Success}\nclass Foo { def bar(x: Int): Int = x }\nobject Baz { val x = 1 }\ntrait T { def f(): Unit }\ncase class CC(x: Int)\ntype Age = Int\n"
+        let .Some(f) = graph_extract("Demo.scala", "scala", source) else { assert false; return }
+        assert f.package_name == .Some("demo")
+        for (kind, name) in [("class", "Foo"), ("function", "bar"), ("object", "Baz"), ("property", "x"), ("trait", "T"), ("function", "f"), ("class", "CC"), ("type_alias", "Age")] {
+            assert graph_symbol(f, kind, name)
+        }
+        assert f.raw_imports.contains("scala.collection.mutable")
+        assert f.raw_imports.contains("scala.util.{Try, Success}")
+    }
+}
+
+test "graph extracts Haskell module imports and declarations" {
+    provide { themble_grammars.TreeSitter } {
+        let source = "module Foo where\nimport Data.List (sort)\nimport qualified Data.Map as M\nfoo x = x + 1\ndata Bar = Bar Int\nnewtype Baz = Baz Int\nclass Qux a where qux :: a -> Int\ninstance Qux Int where qux _ = 1\n"
+        let .Some(f) = graph_extract("Foo.hs", "haskell", source) else { assert false; return }
+        assert f.package_name == .Some("Foo")
+        for (kind, name) in [("function", "foo"), ("data", "Bar"), ("newtype", "Baz"), ("class", "Qux"), ("function", "qux"), ("instance", "Qux")] {
+            assert graph_symbol(f, kind, name)
+        }
+        assert f.raw_imports.contains("Data.List")
+        assert f.raw_imports.contains("Data.Map")
+    }
+}
+
+test "graph extracts Zig functions constants and imports" {
+    provide { themble_grammars.TreeSitter } {
+        let source = "const std = @import(\"std\");\nconst foo = @import(\"foo.zig\");\npub fn main() void {}\nfn helper() void {}\nconst S = struct { x: u32 };\n"
+        let .Some(f) = graph_extract("main.zig", "zig", source) else { assert false; return }
+        for (kind, name) in [("const", "std"), ("const", "foo"), ("function", "main"), ("function", "helper"), ("const", "S")] {
+            assert graph_symbol(f, kind, name)
+        }
+        assert f.raw_imports.contains("std")
+        assert f.raw_imports.contains("foo.zig")
+    }
+}
+
+test "graph extracts Elixir modules functions and imports" {
+    provide { themble_grammars.TreeSitter } {
+        let source = "defmodule Foo do\n  import Enum\n  alias Foo.Bar\n  require Logger\n  use GenServer\n  def foo(x), do: x\n  defp bar, do: :ok\n  defmacro baz, do: nil\nend\n"
+        let .Some(f) = graph_extract("foo.ex", "elixir", source) else { assert false; return }
+        for (kind, name) in [("module", "Foo"), ("function", "foo"), ("function", "bar"), ("macro", "baz")] {
+            assert graph_symbol(f, kind, name)
+        }
+        for import in ["Enum", "Foo.Bar", "Logger", "GenServer"] { assert f.raw_imports.contains(import) }
+    }
+}
+
+test "graph extracts Dart types functions and imports" {
+    provide { themble_grammars.TreeSitter } {
+        let source = "import 'dart:async';\nimport 'package:foo/foo.dart';\nclass Foo { int x = 1; int bar(int y) => x + y; }\nmixin M {}\nenum E { a, b }\nvoid main() {}\n"
+        let .Some(f) = graph_extract("main.dart", "dart", source) else { assert false; return }
+        for (kind, name) in [("class", "Foo"), ("method", "bar"), ("mixin", "M"), ("enum", "E"), ("function", "main")] {
+            assert graph_symbol(f, kind, name)
+        }
+        assert f.raw_imports.contains("dart:async")
+        assert f.raw_imports.contains("package:foo/foo.dart")
+    }
+}
+
+test "chunking uses new language grammars and preserves source" {
+    provide { themble_grammars.TreeSitter } {
+        let pad = std.text.repeat("x", DESIRED_CHUNK_LENGTH_CHARS)
+        let cases = [
+            ("Demo.cs", "csharp", "namespace Demo {\npublic class Foo {\npublic void A() { /* $pad */ }\npublic void B() { /* $pad */ }\n}\n}\n", "A", "B"),
+            ("script.sh", "bash", "foo() {\n  echo \"$pad\"\n}\nfunction bar {\n  echo \"$pad\"\n}\n", "foo", "bar"),
+            ("init.lua", "lua", "function foo()\n  local x = \"$pad\"\nend\nlocal function bar()\n  local y = \"$pad\"\nend\n", "foo", "bar"),
+            ("Demo.scala", "scala", "class Foo {\n  def a = { /* $pad */ }\n  def b = { /* $pad */ }\n}\n", "a", "b"),
+            ("Foo.hs", "haskell", "module Foo where\nfoo x = x + length \"$pad\"\nbar x = x + length \"$pad\"\n", "foo", "bar"),
+            ("main.zig", "zig", "pub fn main() void { const x = \"$pad\"; }\nfn helper() void { const y = \"$pad\"; }\n", "main", "helper"),
+            ("foo.ex", "elixir", "defmodule Foo do\n  def foo do\n    x = \"$pad\"\n  end\n  def bar do\n    y = \"$pad\"\n  end\nend\n", "foo", "bar"),
+            ("main.dart", "dart", "class Foo {\n  void a() { /* $pad */ }\n  void b() { /* $pad */ }\n}\nvoid main() {}\n", "a", "b"),
+        ]
+        for (path, lang, source, first, second) in cases {
+            let chunks = chunk_source(source, path.clone(), .Some(lang.clone()))
+            assert chunks.len() >= 2
+            assert joined(chunks) == source
+            assert chunk_symbol(chunks, first)
+            assert chunk_symbol(chunks, second)
+        }
+    }
+}

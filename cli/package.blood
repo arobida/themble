@@ -1,6 +1,6 @@
 Package {
     name: "themble_cli"
-    version: "0.15.0"
+    version: "0.16.0"
     entry: "themble_cli.main"
     deps: [
         Dep { name: "mcp", source: .Blood }

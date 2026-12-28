@@ -38,58 +38,150 @@ priv fn g_child(t: themble_grammars.Tree, i: u64, field: str, kind: str) -> str 
     ""
 }
 
-priv fn g_symbol(t: themble_grammars.Tree, i: u64, kind: str, line: u64) -> Option<GraphSymbol> needs { themble_grammars.TreeSitter } {
+priv fn g_child_node(t: themble_grammars.Tree, i: u64, field: str, kind: str) -> Option<u64> needs { themble_grammars.TreeSitter } {
+    let id = themble_grammars.TreeSitter.field_id(t.lang, std.bytes.of_str(field))
+    let j = i + 1
+    while j < t.nodes[i].next.to_u64() {
+        if (id != 0 && t.nodes[j].field.to_u32() == id) || (!kind.is_empty() && g_kind(t, j) == kind) { return .Some(j) }
+        j = t.nodes[j].next.to_u64()
+    }
+    .None
+}
+
+priv fn g_descendant_field(t: themble_grammars.Tree, i: u64, field: str) -> str needs { themble_grammars.TreeSitter } {
+    let id = themble_grammars.TreeSitter.field_id(t.lang, std.bytes.of_str(field))
+    if id == 0 { return "" }
+    let j = i + 1
+    while j < t.nodes[i].next.to_u64() {
+        if t.nodes[j].field.to_u32() == id { return g_text(t, j) }
+        j += 1
+    }
+    ""
+}
+
+priv fn g_descendant_kind(t: themble_grammars.Tree, i: u64, kind: str) -> str needs { themble_grammars.TreeSitter } {
+    let j = i + 1
+    while j < t.nodes[i].next.to_u64() {
+        if g_kind(t, j) == kind { return g_text(t, j) }
+        j += 1
+    }
+    ""
+}
+
+// Syntax nodes whose direct children contain declarations.
+priv fn g_container(lang: str, kind: str) -> bool {
+    match lang {
+        "csharp" => kind == "declaration_list" || kind == "enum_member_declaration_list" || kind == "block",
+        "lua" => kind == "local_declaration",
+        "scala" => kind == "template_body",
+        "haskell" => kind == "imports" || kind == "declarations" || kind == "class_declarations" || kind == "instance_declarations" || kind == "declaration",
+        "elixir" => kind == "do_block",
+        "dart" => kind == "class_body" || kind == "enum_body",
+        _ => false,
+    }
+}
+
+priv fn g_walk_symbols(t: themble_grammars.Tree, parent: u64, lang: str, lines: Vec<u64>, mut f: GraphFile) needs { themble_grammars.TreeSitter } {
+    let i = parent + 1
+    while i < t.nodes[parent].next.to_u64() {
+        if t.nodes[i].flags & themble_grammars.NAMED != 0 {
+            let k = g_kind(t, i)
+            if g_symbol(t, i, k, lines[i], lang) is .Some(s) { f.symbols.push(s.clone()) }
+            if g_container(lang, k) {
+                g_walk_symbols(t, i, lang, lines, mut f)
+            } else {
+                let child = i + 1
+                while child < t.nodes[i].next.to_u64() {
+                    if t.nodes[child].flags & themble_grammars.NAMED != 0 && g_container(lang, g_kind(t, child)) {
+                        g_walk_symbols(t, child, lang, lines, mut f)
+                    }
+                    child = t.nodes[child].next.to_u64()
+                }
+            }
+        }
+        i = t.nodes[i].next.to_u64()
+    }
+}
+
+priv fn g_symbol(t: themble_grammars.Tree, i: u64, kind: str, line: u64, lang: str) -> Option<GraphSymbol> needs { themble_grammars.TreeSitter } {
     if kind == "export_statement" || kind == "decorated_definition" {
         let j = i + 1
         while j < t.nodes[i].next.to_u64() {
-            if g_symbol(t, j, g_kind(t, j), line) is .Some(s) { return .Some(s.clone()) }
+            if g_symbol(t, j, g_kind(t, j), line, lang) is .Some(s) { return .Some(s.clone()) }
             j = t.nodes[j].next.to_u64()
         }
         return .None
     }
+    if lang == "elixir" && kind == "call" {
+        let target = g_child(t, i, "target", "")
+        let k = if target == "defmodule" || target == "defprotocol" || target == "defimpl" { "module"
+            } else if target == "defmacro" || target == "defguard" || target == "defguardp" { "macro"
+            } else if target == "def" || target == "defp" { "function"
+            } else { return .None }
+        let name = g_child(t, i, "", "arguments").split("(")[0].split(",")[0].trim()
+        if name.is_empty() { return .None }
+        return .Some(GraphSymbol { name: move name, kind: k.clone(), line: line })
+    }
     let k = match kind {
-        "function_item" | "function_declaration" | "function_definition" => "function",
+        "function_item" | "function_declaration" | "function_definition" | "function" => "function",
         "struct_item" | "struct_specifier" | "struct_declaration" => "struct",
         "class" | "class_declaration" | "class_definition" | "class_specifier" => "class",
         "enum_item" | "enum_declaration" => "enum",
-        "trait_item" | "trait_declaration" => "trait",
+        "trait_item" | "trait_declaration" | "trait_definition" => "trait",
         "impl_item" => "impl",
         "module" | "mod_item" => "module",
         "const_item" | "lexical_declaration" | "variable_declaration" => "const",
         "static_item" => "static",
-        "type_item" | "type_alias" | "type_alias_declaration" | "typealias_declaration" => "type_alias",
+        "type_item" | "type_alias" | "type_alias_declaration" | "typealias_declaration" | "type_definition" => "type_alias",
         "macro_definition" => "macro",
         "interface_declaration" => "interface",
-        "method" | "method_declaration" => "method",
+        "method" | "method_declaration" | "method_signature" => "method",
+        "function_signature" | "signature" => "function",
         "singleton_method" => "singleton_method",
         "type_declaration" => "type",
         "record_declaration" => "record",
-        "namespace_definition" => "namespace",
-        "object_declaration" => "object",
-        "property_declaration" => "property",
+        "namespace_definition" | "namespace_declaration" | "file_scoped_namespace_declaration" => "namespace",
+        "object_declaration" | "object_definition" => "object",
+        "property_declaration" | "val_definition" | "var_definition" => "property",
         "protocol_declaration" => "protocol",
         "extension_declaration" => "extension",
+        "constructor_declaration" => "constructor",
+        "destructor_declaration" => "destructor",
+        "operator_declaration" => "operator",
+        "field_declaration" => "field",
+        "local_function_statement" => "function",
+        "data_type" => "data",
+        "newtype" => "newtype",
+        "instance" => "instance",
+        "mixin_declaration" => "mixin",
         _ => return .None,
     }
     let name = g_child(t, i, if k == "impl" { "type" } else { "name" }, "")
     if name.is_empty() {
-        for j in i + 1..t.nodes[i].next.to_u64() {
+        let j = i + 1
+        while j < t.nodes[i].next.to_u64() {
             let child = g_kind(t, j)
             if child == "identifier" || child == "simple_identifier" || child == "type_identifier" {
                 name = g_text(t, j)
                 break
             }
+            j = t.nodes[j].next.to_u64()
         }
     }
+    if name.is_empty() { name = g_descendant_field(t, i, "name") }
     if name.is_empty() { return .None }
     .Some(GraphSymbol { name: move name, kind: k.clone(), line: line })
 }
 
 priv fn g_unquote(s: str) -> str {
-    if s.len() >= 2 && (s.starts_with("\"") || s.starts_with("'") || s.starts_with("<") || s.starts_with("`")) {
-        return s[1..s.len() - 1].clone()
+    let text = s.trim()
+    if text.len() >= 2 && text.starts_with("(") && text.ends_with(")") {
+        text = text[1..text.len() - 1].trim()
     }
-    s.clone()
+    if text.len() >= 2 && (text.starts_with("\"") || text.starts_with("'") || text.starts_with("<") || text.starts_with("`")) {
+        return text[1..text.len() - 1].clone()
+    }
+    text.clone()
 }
 
 priv fn g_rust_use(text: str, prefix: str, exported: bool, mut imports: Vec<str>) {
@@ -160,6 +252,11 @@ priv fn g_import(t: themble_grammars.Tree, i: u64, k: str, lang: str, mut f: Gra
                 if !m.is_empty() { f.raw_imports.push(move m) }
                 return
             }
+            if lang == "css" {
+                let m = g_unquote(g_descendant_kind(t, i, "string_content"))
+                if !m.is_empty() { f.raw_imports.push(m) }
+                return
+            }
             let m = g_unquote(g_child(t, i, "source", ""))
             if m.is_empty() { return }
             f.raw_imports.push(m.clone())
@@ -170,8 +267,29 @@ priv fn g_import(t: themble_grammars.Tree, i: u64, k: str, lang: str, mut f: Gra
                 for item in names[0].split(",") { g_named(m, item, k == "export_statement", mut f.raw_imports) }
             } else if k == "export_statement" && s.contains("*") { f.raw_imports.push("export:*=$m") }
         },
-        "package_header" | "package_declaration" => f.package_name = .Some(g_text(t, i).replace("package ", "").replace(";", "").trim()),
+        "using_directive" => {
+            let text = g_text(t, i).trim()
+            let s = text.replace("using ", "").replace(";", "").replace("global ", "").trim()
+            let s = if s.starts_with("static ") { s[7..s.len()].trim() } else { s }
+            if s.contains(" = ") { s = s.split(" = ")[1].trim() }
+            if !s.is_empty() { f.raw_imports.push(s) }
+        },
+        "namespace_declaration" | "file_scoped_namespace_declaration" => {
+            let name = g_child(t, i, "name", "")
+            if !name.is_empty() { f.package_name = .Some(name) }
+        },
+        "package_header" | "package_declaration" | "package_clause" => f.package_name = .Some(g_text(t, i).replace("package ", "").replace(";", "").trim()),
+        "header" => {
+            if lang != "haskell" { return }
+            let name = g_child(t, i, "module", "")
+            if !name.is_empty() { f.package_name = .Some(name) }
+        },
         "import" | "import_declaration" => {
+            if lang == "haskell" {
+                let module = g_child(t, i, "module", "")
+                if !module.is_empty() { f.raw_imports.push(module) }
+                return
+            }
             if lang == "go" {
                 for j in i + 1..t.nodes[i].next.to_u64() {
                     if g_kind(t, j) == "import_spec" { f.raw_imports.push(g_unquote(g_child(t, j, "path", ""))) }
@@ -182,13 +300,56 @@ priv fn g_import(t: themble_grammars.Tree, i: u64, k: str, lang: str, mut f: Gra
             }
         },
         "preproc_include" => f.raw_imports.push(g_unquote(g_child(t, i, "path", ""))),
+        "command" => {
+            if lang != "bash" { return }
+            let name = g_child(t, i, "name", "")
+            if name == "source" || name == "." {
+                let path = g_unquote(g_child(t, i, "argument", ""))
+                if !path.is_empty() { f.raw_imports.push(path) }
+            }
+        },
+        "variable_declaration" => {
+            if lang != "zig" { return }
+            if !g_text(t, i).contains("@import(") { return }
+            let path = g_descendant_kind(t, i, "string_content")
+            if !path.is_empty() { f.raw_imports.push(path) }
+        },
+        "function_call" => {
+            if lang != "lua" || g_child(t, i, "name", "") != "require" { return }
+            let path = g_unquote(g_child(t, i, "arguments", ""))
+            if !path.is_empty() { f.raw_imports.push(path) }
+        },
+        "call" => {
+            if lang == "elixir" {
+                let target = g_child(t, i, "target", "")
+                if target == "import" || target == "alias" || target == "require" || target == "use" {
+                    let args = g_child(t, i, "", "arguments")
+                    let name = args.split(",")[0].trim()
+                    if !name.is_empty() { f.raw_imports.push(name) }
+                }
+                return
+            }
+            if lang != "ruby" && lang != "php" { return }
+            let method = g_child(t, i, "method", "")
+            let s = g_text(t, i)
+            if method == "require_relative" || method == "load" || (lang == "php" && (s.starts_with("require") || s.starts_with("include"))) {
+                for j in i + 1..t.nodes[i].next.to_u64() {
+                    if g_kind(t, j) == "string" { f.raw_imports.push(g_unquote(g_text(t, j))); break }
+                }
+            }
+        },
+        "import_or_export" => {
+            if lang != "dart" { return }
+            let path = g_unquote(g_descendant_kind(t, i, "string_literal"))
+            if !path.is_empty() { f.raw_imports.push(path) }
+        },
         "namespace_use_declaration" => {
             for item in g_text(t, i).replace("use ", "").replace(";", "").split(",") {
                 let parts = item.split(" as ")
                 f.raw_imports.push(parts[0].trim())
             }
         },
-        "call" | "expression_statement" => {
+        "expression_statement" => {
             if lang != "ruby" && lang != "php" { return }
             let method = g_child(t, i, "method", "")
             let s = g_text(t, i)
@@ -207,30 +368,37 @@ pub fn graph_extract(path: str, lang: str, source: str) -> Option<GraphFile> nee
     let t = themble_grammars.parse(id, std.bytes.of_str(source), [])
     if t.nodes.is_empty() { return .None }
     let f = GraphFile { symbols: [], raw_imports: [], depends_on: [], package_name: .None }
+    let lines: Vec<u64> = []
     let line: u64 = 1
     let pos: u64 = 0
-    let i: u64 = 1
-    let allowed: Option<Vec<str>> = .None
-    while i < t.nodes.len() {
-        let k = g_kind(t, i)
+    for i in 0..t.nodes.len() {
         while pos < t.nodes[i].start.to_u64() {
             if source.byte(pos) == '\n' { line += 1 }
             pos += 1
         }
-        if g_symbol(t, i, k, line) is .Some(s) { f.symbols.push(s.clone()) }
-        g_import(t, i, k, lang, mut f)
-        if lang == "python" && k == "expression_statement" && i + 1 < t.nodes.len() && g_child(t, i + 1, "left", "") == "__all__" {
-            let rhs = g_child(t, i + 1, "right", "")
-            if rhs.starts_with("[") || rhs.starts_with("(") {
-                let names: Vec<str> = []
-                for j in i + 1..t.nodes[i].next.to_u64() {
-                    if g_kind(t, j) == "string" { names.push(g_unquote(g_text(t, j))) }
+        lines.push(line)
+    }
+    let allowed: Option<Vec<str>> = .None
+    // Imports can sit below declaration wrappers (Lua require, Zig @import).
+    let i: u64 = 1
+    while i < t.nodes.len() {
+        if t.nodes[i].flags & themble_grammars.NAMED != 0 {
+            let k = g_kind(t, i)
+            g_import(t, i, k, lang, mut f)
+            if lang == "python" && k == "expression_statement" && i + 1 < t.nodes[i].next.to_u64() && g_child(t, i + 1, "left", "") == "__all__" {
+                let rhs = g_child(t, i + 1, "right", "")
+                if rhs.starts_with("[") || rhs.starts_with("(") {
+                    let names: Vec<str> = []
+                    for j in i + 1..t.nodes[i].next.to_u64() {
+                        if g_kind(t, j) == "string" { names.push(g_unquote(g_text(t, j))) }
+                    }
+                    allowed = .Some(move names)
                 }
-                allowed = .Some(move names)
             }
         }
-        i = t.nodes[i].next.to_u64()
+        i += 1
     }
+    g_walk_symbols(t, 0, lang, lines, mut f)
     if allowed is .Some(names) {
         let keep: Vec<str> = []
         for entry in f.raw_imports {

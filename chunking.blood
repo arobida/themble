@@ -14,6 +14,9 @@ fn chunking_empty(start: u64, end: u64, move scope: Option<str>, is_test: bool) 
     ChunkBoundary { symbols: [], scope: scope, is_test: is_test, start: start, end: end }
 }
 
+// Own the scope for recursive descent; callers keep their copy for siblings.
+fn chunking_owned_scope(scope: Option<str>) -> Option<str> { scope.clone() }
+
 // Rust's `str::trim` family is Unicode White_Space; Blood's `trim` is ASCII only.
 fn chunking_trim_start_at(s: str) -> u64 {
     let i: u64 = 0
@@ -89,6 +92,49 @@ fn chunking_name_node(tree: themble_grammars.Tree, node: u64) -> Option<u64> nee
     chunking_field(tree, c, "name")
 }
 
+fn chunking_child_kind(tree: themble_grammars.Tree, node: u64, kind: str) -> Option<u64> needs { themble_grammars.TreeSitter } {
+    let i = node + 1
+    while i < tree.nodes[node].next.to_u64() {
+        if tree.nodes[i].flags & themble_grammars.NAMED != 0 && chunking_kind(tree.lang, tree.nodes[i].kind) == kind {
+            return .Some(i)
+        }
+        i = tree.nodes[i].next.to_u64()
+    }
+    .None
+}
+
+/// The first identifier-like descendant, for grammars that do not label a name field.
+fn chunking_descendant_name(tree: themble_grammars.Tree, node: u64) -> Option<u64> needs { themble_grammars.TreeSitter } {
+    let i = node + 1
+    while i < tree.nodes[node].next.to_u64() {
+        if tree.nodes[i].flags & themble_grammars.NAMED != 0 {
+            let kind = chunking_kind(tree.lang, tree.nodes[i].kind)
+            if kind == "identifier" || kind == "simple_identifier" || kind == "type_identifier" || kind == "variable" || kind == "name" || kind == "word" || kind == "constructor" || kind == "alias" {
+                return .Some(i)
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+fn chunking_symbol_name(source: str, tree: themble_grammars.Tree, node: u64, language: str) -> Option<str> needs { themble_grammars.TreeSitter } {
+    if language == "elixir" {
+        let .Some(arguments) = chunking_child_kind(tree, node, "arguments") else { return .None }
+        let text = source[tree.nodes[arguments].start.to_u64()..tree.nodes[arguments].end.to_u64()].clone()
+        let name = text.split("(")[0].split(",")[0].trim()
+        if name.is_empty() { return .None }
+        return .Some(name.clone())
+    }
+    if chunking_name_node(tree, node) is .Some(n) {
+        return .Some(source[tree.nodes[n].start.to_u64()..tree.nodes[n].end.to_u64()].clone())
+    }
+    if chunking_descendant_name(tree, node) is .Some(n) {
+        return .Some(source[tree.nodes[n].start.to_u64()..tree.nodes[n].end.to_u64()].clone())
+    }
+    .None
+}
+
 fn chunking_is_definition(language: str, kind: str) -> bool {
     match language {
         "rust" => match kind {
@@ -137,6 +183,32 @@ fn chunking_is_definition(language: str, kind: str) -> bool {
         },
         "swift" => match kind {
             "function_declaration" | "method_definition" | "method_signature" | "class_declaration" | "protocol_declaration" | "extension_declaration" | "enum_declaration" | "struct_declaration" | "property_declaration" | "typealias_declaration" => true,
+            _ => false,
+        },
+        "csharp" => match kind {
+            "class_declaration" | "interface_declaration" | "enum_declaration" | "struct_declaration" | "record_declaration" | "namespace_declaration" | "file_scoped_namespace_declaration" | "method_declaration" | "constructor_declaration" | "destructor_declaration" | "operator_declaration" | "property_declaration" | "field_declaration" | "local_function_statement" => true,
+            _ => false,
+        },
+        "bash" => kind == "function_definition",
+        "lua" => match kind {
+            "function_declaration" | "function_definition" => true,
+            _ => false,
+        },
+        "scala" => match kind {
+            "class_definition" | "object_definition" | "trait_definition" | "function_definition" | "function_declaration" | "val_definition" | "var_definition" | "type_definition" => true,
+            _ => false,
+        },
+        "haskell" => match kind {
+            "function" | "data_type" | "newtype" | "class" | "instance" | "signature" => true,
+            _ => false,
+        },
+        "zig" => match kind {
+            "function_declaration" | "variable_declaration" => true,
+            _ => false,
+        },
+        "elixir" => kind == "elixir_def" || kind == "elixir_module",
+        "dart" => match kind {
+            "class_definition" | "mixin_declaration" | "enum_declaration" | "extension_declaration" | "function_signature" | "method_signature" => true,
             _ => false,
         },
         _ => false,
@@ -204,11 +276,34 @@ fn chunking_collect(tree: themble_grammars.Tree, parent: u64, source: str, langu
         attributes = .None
         let is_test = annotated || inherited_test
         annotated = false
-        if !chunking_is_definition(language, kind) { continue }
-        let node = child
-        if kind == "export_statement" {
+        // Haskell groups declarations in containers; descend without adding a boundary.
+        if language == "haskell" && (kind == "declarations" || kind == "class_declarations" || kind == "instance_declarations") {
+            chunking_collect(tree, child, source, language, chunking_owned_scope(scope), inherited_test, mut out)
+            continue
+        }
+        let definition_kind = kind.clone()
+        let definition_node = child
+        if language == "lua" && kind == "local_declaration" {
+            let .Some(inner) = chunking_first_named_child(tree, child) else { continue }
+            if chunking_kind(tree.lang, tree.nodes[inner].kind) != "function_declaration" { continue }
+            definition_kind = "function_declaration"
+            definition_node = inner
+        } else if language == "elixir" && kind == "call" {
+            let .Some(target_node) = chunking_field(tree, child, "target") else { continue }
+            let target = source[tree.nodes[target_node].start.to_u64()..tree.nodes[target_node].end.to_u64()]
+            if target == "def" || target == "defp" || target == "defmacro" || target == "defguard" || target == "defguardp" {
+                definition_kind = "elixir_def"
+            } else if target == "defmodule" || target == "defprotocol" || target == "defimpl" {
+                definition_kind = "elixir_module"
+            } else {
+                continue
+            }
+        }
+        if !chunking_is_definition(language, definition_kind) { continue }
+        let node = definition_node
+        if definition_kind == "export_statement" {
             node = chunking_field(tree, child, "declaration") ?? child
-        } else if kind == "decorated_definition" {
+        } else if definition_kind == "decorated_definition" {
             node = chunking_field(tree, child, "definition") ?? child
         }
         let node_kind = chunking_kind(tree.lang, tree.nodes[node].kind)
@@ -220,15 +315,26 @@ fn chunking_collect(tree: themble_grammars.Tree, parent: u64, source: str, langu
             }
         }
         if language == "java" && source[child_start..child_end].starts_with("@Test") { is_test = true }
-        let name: Option<str> = .None
-        if chunking_name_node(tree, node) is .Some(n) {
-            name = .Some(source[tree.nodes[n].start.to_u64()..tree.nodes[n].end.to_u64()].clone())
-        }
+        let name = chunking_symbol_name(source, tree, node, language)
         let symbols: Vec<SymbolSpan> = []
         symbols.push(SymbolSpan { start: start, declaration: node_start, end: child_end, name: move name, docs: move attached })
         out.push(ChunkBoundary { symbols: move symbols, scope: scope.clone(), is_test: is_test, start: start, end: 0 })
-        if node_kind == "impl_item" || node_kind == "mod_item" || node_kind == "class_definition" || node_kind == "class_declaration" || node_kind == "interface_declaration" {
-            if chunking_field(tree, node, "body") is .Some(body) {
+        let recurse = node_kind == "impl_item" || node_kind == "mod_item" || node_kind == "class_definition" || node_kind == "class_declaration" || node_kind == "interface_declaration"
+            || node_kind == "namespace_declaration" || node_kind == "file_scoped_namespace_declaration" || node_kind == "struct_declaration" || node_kind == "record_declaration"
+            || node_kind == "object_declaration" || node_kind == "trait_definition" || node_kind == "object_definition" || node_kind == "enum_declaration"
+            || node_kind == "mixin_declaration" || node_kind == "extension_declaration" || node_kind == "protocol_declaration"
+            || language == "haskell" && (node_kind == "class" || node_kind == "instance")
+            || definition_kind == "elixir_module"
+        if recurse {
+            let elixir_body: Option<u64> = if language == "elixir" && definition_kind == "elixir_module" { chunking_child_kind(tree, node, "do_block") } else { .None }
+            let dart_body: Option<u64> = if language == "dart" && node_kind == "mixin_declaration" { chunking_child_kind(tree, node, "class_body") } else { .None }
+            let body = chunking_field(tree, node, "body")
+            let declarations = chunking_field(tree, node, "declarations")
+            let container: Option<u64> = if body is .Some(b) { .Some(b)
+                } else if declarations is .Some(d) { .Some(d)
+                } else if elixir_body is .Some(e) { .Some(e)
+                } else { dart_body }
+            if container is .Some(body) {
                 let header: view str = source[node_start..tree.nodes[body].start.to_u64()]
                 let from = chunking_trim_start_at(header)
                 let rest: view str = header[from..]

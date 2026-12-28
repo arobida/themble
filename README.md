@@ -28,8 +28,8 @@ To use themble as a Blood library, add it to your `package.blood`, then run `blo
 
 ```blood
     deps: [
-        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.11.0" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
-        Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.1.0" }, allow_ffi: true }
+        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.16.0" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.4.0" }, allow_ffi: true }
     ]
     grants: [
         Grant { via: ["themble", "m2v_bd"], caps: [.Env, .Fs, .Process, .Scheduler] }
@@ -338,20 +338,34 @@ Measured on real projects:
 
 ## Supported languages
 
-| Language | Search | AST chunking | Dependency graph |
-| --- | --- | --- | --- |
-| Rust | ✓ | ✓ | ✓ |
-| Python | ✓ | ✓ | ✓ |
-| JavaScript / TypeScript | ✓ | ✓ | ✓ |
-| Go | ✓ | ✓ | ✓ |
-| Java | ✓ | ✓ | ✓ |
-| C / C++ | ✓ | ✓ | ✓ |
-| Kotlin | ✓ | ✓ | ✓ |
-| Ruby | ✓ | ✓ | ✓ |
-| PHP | ✓ | ✓ | ✓ |
-| Swift | ✓ | ✓ | ✓ |
-| HTML / CSS / Vue / Svelte | ✓ | line-based | partial |
-| Other | ✓ | line-based | — |
+**27 languages (28 grammar IDs) with tree-sitter grammar support (themble-grammars v0.4.0):**
+
+| Language | Search | AST chunking | Dependency graph | AST symbol extraction |
+| --- | --- | --- | --- | --- |
+| Rust | ✓ | ✓ | ✓ | ✓ |
+| Python | ✓ | ✓ | ✓ | ✓ |
+| JavaScript / TypeScript / TSX | ✓ | ✓ | ✓ | ✓ |
+| Go | ✓ | ✓ | ✓ | ✓ |
+| Java | ✓ | ✓ | ✓ | ✓ |
+| C / C++ | ✓ | ✓ | ✓ | ✓ |
+| Kotlin | ✓ | ✓ | ✓ | ✓ |
+| Ruby | ✓ | ✓ | ✓ | ✓ |
+| PHP | ✓ | ✓ | ✓ | ✓ |
+| Swift | ✓ | ✓ | ✓ | ✓ |
+| C# | ✓ | ✓ | ✓ | ✓ |
+| Bash | ✓ | ✓ | ✓ | ✓ |
+| Lua | ✓ | ✓ | ✓ | ✓ |
+| Scala | ✓ | ✓ | ✓ | ✓ |
+| Haskell | ✓ | ✓ | ✓ | ✓ |
+| Zig | ✓ | ✓ | ✓ | ✓ |
+| Elixir | ✓ | ✓ | ✓ | ✓ |
+| Dart | ✓ | ✓ | ✓ | ✓ |
+| HTML / CSS / JSON / TOML / YAML / Markdown / Markdown inline | ✓ | line-based | CSS imports only | — |
+| Other | ✓ | line-based | — | — |
+
+**Walker recognizes 43+ file extensions** including `.rs`, `.py`, `.js`, `.ts`, `.tsx`, `.go`, `.java`, `.c`, `.cpp`, `.h`, `.kt`, `.rb`, `.php`, `.swift`, `.cs`, `.sh`, `.bash`, `.html`, `.css`, `.json`, `.yaml`, `.yml`, `.toml`, `.lua`, `.md`, `.zig`, `.ex`, `.exs`, `.dart`, `.hs`, `.scala`, `.sql`, and others.
+
+**Note:** AST symbol and import rules are wired for 20 code languages. The bundled config/doc grammars compile and parse, but use line-based chunking until structural rules are added. CSS `@import` extraction is available.
 
 ## License
 
