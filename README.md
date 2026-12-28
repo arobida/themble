@@ -43,7 +43,7 @@ themble install-skill --force  # replace an existing skill
 
 ```bash
 curl -fsSL https://github.com/arobida/themble/releases/latest/download/install.sh -o install.sh
-sh install.sh --bin-dir ~/.local/bin --version 0.19.0
+sh install.sh --bin-dir ~/.local/bin --version 0.19.1
 ```
 
 On first run, the default embedding model `minishlab/blink-code-16M-int8` and sparse model `minishlab/shimmer` are downloaded from HuggingFace via `curl`.
@@ -64,7 +64,7 @@ To use themble as a Blood library, add it to your `package.blood`, then run `blo
 
 ```blood
     deps: [
-        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.19.0" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.19.1" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.4.0" }, allow_ffi: true }
     ]
     grants: [
