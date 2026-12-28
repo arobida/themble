@@ -13,6 +13,7 @@ pub fn main() -> u8 {
         }
         if cmd == "mcp" { return mcp_cli(raw) }
         if cmd == "install" || cmd == "uninstall" { return install_cli(raw) }
+        if cmd == "install-skill" { return install_skill_cli(raw) }
         if cmd == "upgrade" { return upgrade_cli(raw) }
         if cmd == "file-types" { return themble.file_types_cli(raw) }
         if cmd == "clear" { return themble.clear_cli(raw) }

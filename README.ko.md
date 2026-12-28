@@ -38,6 +38,16 @@ curl -fsSL https://github.com/arobida/themble/releases/latest/download/install.s
 
 설치 프로그램은 릴리스 SHA-256 체크섬을 검증합니다. `PATH`에 있는 `themble`을 업그레이드하고, 없으면 `~/.local/bin`에 설치합니다. 같은 명령을 다시 실행하거나 `themble upgrade`를 실행하면 업그레이드됩니다. `themble upgrade --check`는 설치 없이 새 버전을 확인합니다. `--bin-dir DIR`, `--version VERSION`, `--force` 옵션을 사용할 수 있습니다.
 
+CLI에는 Blood 에이전트 스킬도 포함되어 있습니다. 현재 프로젝트에 설치하거나 `--global`로 홈 디렉터리에 설치합니다:
+
+```bash
+themble install-skill          # .agents/skills/blood 및 .claude/skills/blood에 설치
+themble install-skill --check  # 설치 또는 업그레이드 필요 시 종료 코드 1
+themble install-skill --force  # 기존 스킬 교체
+```
+
+`install-skill`은 이전 스킬을 번들 버전으로 업그레이드하고 더 새로운 스킬은 그대로 둡니다.
+
 ### 소스 빌드
 
 ```bash

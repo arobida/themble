@@ -47,7 +47,7 @@ fn mcp_session() -> mcp.Session fails { mcp.Error } {
         mcp.Tool.new("search", "Find code by what it does or by name.", mcp.Schema.parse(SEARCH_SCHEMA)?).with_annotations(hints.clone()),
         mcp.Tool.new("find_related", "Find code similar to a search result.", mcp.Schema.parse(RELATED_SCHEMA)?).with_annotations(move hints),
     ])?
-    let config = mcp.Session.Config.new("themble", "0.18.0")
+    let config = mcp.Session.Config.new("themble", "0.19.0")
     config.instructions = .Some(INSTRUCTIONS)
     mcp.Session.new(move config, move catalog)?
 }

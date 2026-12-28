@@ -19,6 +19,7 @@ def run(*args, stdin=None):
 
 def check(root):
     assert "Usage: themble upgrade" in run("help", "upgrade")
+    assert "Usage: themble install-skill" in run("help", "install-skill")
     subprocess.run(["git", "init", "-q", root], check=True)
     (root / ".gitignore").write_text("ignored.py\n")
     (root / "ignored.py").write_text("def hidden(): pass\n")
@@ -50,6 +51,33 @@ def check(root):
     assert isinstance(json.loads(run("find-related", "parser.py", "1", root, "--json")), list)
     assert isinstance(json.loads(run("plan", "load config", root, "--json")), dict)
     assert run("savings", "--verbose").strip()
+
+    source = Path(__file__).resolve().parents[1] / ".agents" / "skills" / "blood"
+    with tempfile.TemporaryDirectory() as skill_tmp:
+        project = Path(skill_tmp) / "project"
+        project.mkdir()
+        missing = subprocess.run(
+            [binary, "install-skill", "--dir", project, "--check"],
+            text=True, capture_output=True, timeout=60,
+        )
+        assert missing.returncode == 1, missing
+        out = run("install-skill", "--dir", project)
+        assert "Installed blood skill" in out, out
+        for target in [
+            project / ".agents" / "skills" / "blood",
+            project / ".claude" / "skills" / "blood",
+        ]:
+            for source_file in source.rglob("*"):
+                if source_file.is_file():
+                    rel = source_file.relative_to(source)
+                    assert (target / rel).read_bytes() == source_file.read_bytes(), rel
+        out = run("install-skill", "--dir", project)
+        assert "already installed" in out, out
+        target = project / ".agents" / "skills" / "blood"
+        (target / ".version").write_text("0.0.24\n")
+        out = run("install-skill", "--dir", project)
+        assert "Upgraded blood skill 0.0.24 -> 0.0.25" in out, out
+        assert (target / ".version").read_text().strip() == "0.0.25"
 
 
 if __name__ == "__main__":

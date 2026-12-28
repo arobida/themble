@@ -1,0 +1,193 @@
+/// `themble install-skill`: install the bundled Blood skill into a project or home.
+namespace themble_cli
+
+@derive(Eq)
+struct SkillInstallArgs {
+    skill: str
+    dir: str
+    global: bool
+    check: bool
+    force: bool
+}
+
+fn parse_skill_install(a: [str]) -> Option<SkillInstallArgs> {
+    let out = SkillInstallArgs { skill: "", dir: "", global: false, check: false, force: false }
+    loop (i: u64 = 1) {
+        if i >= a.len() { break }
+        let arg = a[i]
+        if arg == "--global" {
+            out.global = true
+            continue(i + 1)
+        }
+        if arg == "--check" {
+            out.check = true
+            continue(i + 1)
+        }
+        if arg == "--force" {
+            out.force = true
+            continue(i + 1)
+        }
+        if arg == "--dir" && i + 1 < a.len() && !a[i + 1].is_empty() {
+            out.dir = a[i + 1].clone()
+            continue(i + 2)
+        }
+        if arg.starts_with("--dir=") && arg.len() > 6 {
+            out.dir = arg[6..arg.len()].clone()
+            continue(i + 1)
+        }
+        if arg.starts_with("-") { return .None }
+        if !out.skill.is_empty() { return .None }
+        out.skill = arg.clone()
+        continue(i + 1)
+    }
+    if out.skill.is_empty() { out.skill = "blood" }
+    if out.skill != "blood" { return .None }
+    if out.global && !out.dir.is_empty() { return .None }
+    .Some(out)
+}
+
+fn skill_targets(a: SkillInstallArgs) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { BadConfig } {
+    let base = if a.global {
+        let .Some(home) = std.sys.Env.var("HOME") else { fail BadConfig { reason: "HOME is not set" } }
+        if home.is_empty() { fail BadConfig { reason: "HOME is not set" } }
+        home
+    } else if !a.dir.is_empty() {
+        std.sys.Fs.resolve(a.dir) ?? a.dir
+    } else {
+        std.sys.Fs.resolve(".") ?? "."
+    }
+    [std.path.join(base, ".agents/skills/blood"), std.path.join(base, ".claude/skills/blood")]
+}
+
+fn skill_version_at(target: str) -> Option<str> needs { std.sys.Fs } {
+    let path = std.path.join(target, ".version")
+    if !(std.sys.Fs.exists(path) ?? false) { return .None }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    let version = text.trim()
+    if version.is_empty() { .None } else { .Some(version.clone()) }
+}
+
+fn parse_skill_version(text: str) -> Option<Vec<u64>> {
+    let parts = text.trim().split(".")
+    if parts.len() != 3 { return .None }
+    let out: Vec<u64> = []
+    for part in parts {
+        let n = std.num.parse_u64(part) catch {
+            std.Malformed { .. } => return .None,
+            std.Overflow { .. } => return .None,
+        }
+        out.push(n)
+    }
+    .Some(out)
+}
+
+fn skill_version_order(a: str, b: str) -> Option<i64> {
+    let .Some(av) = parse_skill_version(a) else { return .None }
+    let .Some(bv) = parse_skill_version(b) else { return .None }
+    if av[0] < bv[0] { return .Some(-1) }
+    if av[0] > bv[0] { return .Some(1) }
+    if av[1] < bv[1] { return .Some(-1) }
+    if av[1] > bv[1] { return .Some(1) }
+    if av[2] < bv[2] { return .Some(-1) }
+    if av[2] > bv[2] { return .Some(1) }
+    .Some(0)
+}
+
+fn skill_state(target: str) -> str needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(std.path.join(target, "SKILL.md")) ?? false) { return "missing" }
+    let .Some(version) = skill_version_at(target) else { return "outdated" }
+    let .Some(order) = skill_version_order(version, BUNDLED_SKILL_VERSION) else { return "outdated" }
+    if order < 0 { return "outdated" }
+    if order > 0 { return "newer" }
+    "current"
+}
+
+fn install_skill_files(target: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        std.sys.Fs.make_dir_all(target)?
+        let files = bundled_skill_files()
+        for file in files {
+            if file.path == ".version" { continue }
+            let path = std.path.join(target, file.path)
+            std.sys.Fs.make_dir_all(std.path.parent(path) ?? target)?
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(file.contents))?
+        }
+        std.sys.Fs.write_atomic(std.path.join(target, ".version"), std.bytes.of_str("$BUNDLED_SKILL_VERSION\n"))?
+        0
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("could not install $target: $kind")
+            1
+        },
+    }
+}
+
+fn skill_say(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(s) ?? ()
+}
+
+fn install_skill_cli(a: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(args) = parse_skill_install(a) else {
+        std.sys.Stdio.eprintln("Usage: themble install-skill [blood] [--dir DIR] [--global] [--check] [--force]")
+        return 2
+    }
+    try {
+        let targets = skill_targets(args)?
+        let missing = false
+        for target in targets {
+            let state = skill_state(target)
+            let version = skill_version_at(target) ?? "none"
+            if args.check {
+                if state == "current" || state == "newer" {
+                    skill_say("blood skill $version is up to date at $target\n")
+                } else {
+                    missing = true
+                    if state == "missing" {
+                        skill_say("blood skill $BUNDLED_SKILL_VERSION is not installed at $target\n")
+                    } else {
+                        skill_say("blood skill $version is installed at $target; $BUNDLED_SKILL_VERSION is available\n")
+                    }
+                }
+            } else if state == "current" && !args.force {
+                skill_say("blood skill $version is already installed at $target\n")
+            } else if state == "newer" && !args.force {
+                skill_say("blood skill $version is newer than bundled $BUNDLED_SKILL_VERSION at $target; use --force to replace it\n")
+            } else {
+                let rc = install_skill_files(target)
+                if rc != 0 { return 1 }
+                if state == "outdated" {
+                    skill_say("Upgraded blood skill $version -> $BUNDLED_SKILL_VERSION at $target\n")
+                } else {
+                    skill_say("Installed blood skill $BUNDLED_SKILL_VERSION at $target\n")
+                }
+            }
+        }
+        if args.check && missing { 1 } else { 0 }
+    } catch {
+        BadConfig { reason } => {
+            std.sys.Stdio.eprintln("themble install-skill: $reason")
+            1
+        },
+    }
+}
+
+test "install-skill arguments" {
+    let base = SkillInstallArgs { skill: "blood", dir: "", global: false, check: false, force: false }
+    assert parse_skill_install(["install-skill"]) == .Some(base)
+    assert parse_skill_install(["install-skill", "blood", "--dir", "/tmp/p", "--check", "--force"]) ==
+        .Some(SkillInstallArgs { skill: "blood", dir: "/tmp/p", global: false, check: true, force: true })
+    assert parse_skill_install(["install-skill", "--dir=/tmp/p", "--global"]) == .None
+    assert parse_skill_install(["install-skill", "other"]) == .None
+    assert parse_skill_install(["install-skill", "--unknown"]) == .None
+}
+
+test "bundled skill version comparison" {
+    assert skill_version_order("0.0.24", "0.0.25") == .Some(-1)
+    assert skill_version_order("0.0.25", "0.0.25") == .Some(0)
+    assert skill_version_order("0.0.26", "0.0.25") == .Some(1)
+    assert skill_version_order("0.0", "0.0.25").is_none()
+    assert skill_version_order("0.0.25", "0.0.25\n") == .Some(0)
+}
