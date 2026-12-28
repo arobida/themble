@@ -317,8 +317,9 @@ awk '
 mkdir "$tmp/extract"
 tar -xzf "$archive" -C "$tmp/extract" themble ||
     die "could not extract themble from $archive_name"
-[ -f "$tmp/extract/themble" ] && [ ! -L "$tmp/extract/themble" ] ||
+if [ ! -f "$tmp/extract/themble" ] || [ -L "$tmp/extract/themble" ]; then
     die "$archive_name does not contain a regular themble binary"
+fi
 chmod 755 "$tmp/extract/themble"
 archive_version=$("$tmp/extract/themble" --version 2>/dev/null) ||
     die "could not run the downloaded themble binary"
