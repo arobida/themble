@@ -28,7 +28,7 @@ To use themble as a Blood library, add it to your `package.blood`, then run `blo
 
 ```blood
     deps: [
-        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.16.0" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.17.0" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.4.0" }, allow_ffi: true }
     ]
     grants: [
@@ -360,12 +360,16 @@ Measured on real projects:
 | Zig | ✓ | ✓ | ✓ | ✓ |
 | Elixir | ✓ | ✓ | ✓ | ✓ |
 | Dart | ✓ | ✓ | ✓ | ✓ |
-| HTML / CSS / JSON / TOML / YAML / Markdown / Markdown inline | ✓ | line-based | CSS imports only | — |
+| HTML | ✓ | ✓ | ✓ (resources) | ✓ |
+| CSS | ✓ | ✓ | ✓ (`@import`) | ✓ |
+| JSON / TOML / YAML | ✓ | ✓ | — | ✓ |
+| Markdown | ✓ | ✓ | — | ✓ |
+| Markdown inline | ✓ | line-based | — | — |
 | Other | ✓ | line-based | — | — |
 
 **Walker recognizes 43+ file extensions** including `.rs`, `.py`, `.js`, `.ts`, `.tsx`, `.go`, `.java`, `.c`, `.cpp`, `.h`, `.kt`, `.rb`, `.php`, `.swift`, `.cs`, `.sh`, `.bash`, `.html`, `.css`, `.json`, `.yaml`, `.yml`, `.toml`, `.lua`, `.md`, `.zig`, `.ex`, `.exs`, `.dart`, `.hs`, `.scala`, `.sql`, and others.
 
-**Note:** AST symbol and import rules are wired for 20 code languages. The bundled config/doc grammars compile and parse, but use line-based chunking until structural rules are added. CSS `@import` extraction is available.
+**Note:** AST structural chunking and symbol rules cover the 20 code languages plus HTML, CSS, JSON, TOML, YAML, and Markdown. HTML resource references and CSS `@import` rules feed dependency graphs. Config and document symbols also appear in `tree --symbols`.
 
 ## License
 

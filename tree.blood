@@ -101,6 +101,13 @@ pub fn tree_cli(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, themble_gramm
 
 fn tree_symbol(t: themble_grammars.Tree, at: u64) -> Option<str> needs { themble_grammars.TreeSitter } {
     let kind = chunking_kind(t.lang, t.nodes[at].kind)
+    let language = themble_grammars.LANGS[t.lang.to_u64()]
+    if language == "html" || language == "css" || language == "json" || language == "toml" || language == "yaml" || language == "markdown" {
+        let source = std.text.from_utf8_lossy(t.src.view_of())
+        let names = chunking_symbol_names(source, t, at, language, kind)
+        if names.is_empty() { return .None }
+        return .Some(names[0].clone())
+    }
     match kind {
         "export_statement" | "decorated_definition" | "type_declaration" => {
             let i = at + 1
@@ -137,6 +144,7 @@ fn tree_symbols(source: str, path: str, mut out: std.bytes.Bytes) needs { thembl
     let .Some(lang) = language_for_path(path) else { return }
     let .Some(id) = themble_grammars.grammar_for(path, lang) else { return }
     let t = themble_grammars.parse(id, std.bytes.of_str(source), [])
+    let nested = lang == "html" || lang == "css" || lang == "json" || lang == "toml" || lang == "yaml" || lang == "markdown"
     let names: Vec<str> = []
     let i: u64 = 1
     while i < t.nodes.len() {
@@ -148,7 +156,7 @@ fn tree_symbols(source: str, path: str, mut out: std.bytes.Bytes) needs { thembl
                 names.push(name)
             }
         }
-        i = t.nodes[i].next.to_u64()
+        i = if nested { i + 1 } else { t.nodes[i].next.to_u64() }
     }
     if names.len() > 6 { out.push_str(", +${names.len() - 6}") }
     if names.len() > 0 { out.push_str(")") }

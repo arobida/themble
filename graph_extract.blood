@@ -77,6 +77,15 @@ priv fn g_container(lang: str, kind: str) -> bool {
         "haskell" => kind == "imports" || kind == "declarations" || kind == "class_declarations" || kind == "instance_declarations" || kind == "declaration",
         "elixir" => kind == "do_block",
         "dart" => kind == "class_body" || kind == "enum_body",
+        "html" => kind == "element" || kind == "self_closing_tag" || kind == "script_element" || kind == "style_element",
+        "css" => kind == "block" || kind == "keyframe_block_list" || kind == "keyframe_block" || kind == "rule_set" || kind == "media_statement" || kind == "supports_statement" || kind == "scope_statement" || kind == "keyframes_statement" || kind == "at_rule",
+        "json" => kind == "document" || kind == "object" || kind == "array",
+        "toml" => kind == "document" || kind == "table" || kind == "table_array_element" || kind == "inline_table" || kind == "array",
+        "yaml" => match kind {
+            "stream" | "document" | "block_node" | "block_mapping" | "block_mapping_pair" | "block_sequence" | "block_sequence_item" | "flow_node" | "flow_mapping" | "flow_pair" | "flow_sequence" => true,
+            _ => false,
+        },
+        "markdown" => kind == "document" || kind == "section",
         _ => false,
     }
 }
@@ -86,7 +95,8 @@ priv fn g_walk_symbols(t: themble_grammars.Tree, parent: u64, lang: str, lines: 
     while i < t.nodes[parent].next.to_u64() {
         if t.nodes[i].flags & themble_grammars.NAMED != 0 {
             let k = g_kind(t, i)
-            if g_symbol(t, i, k, lines[i], lang) is .Some(s) { f.symbols.push(s.clone()) }
+            let symbols = g_symbol_all(t, i, k, lines[i], lang)
+            for s in symbols { f.symbols.push(s.clone()) }
             if g_container(lang, k) {
                 g_walk_symbols(t, i, lang, lines, mut f)
             } else {
@@ -101,6 +111,78 @@ priv fn g_walk_symbols(t: themble_grammars.Tree, parent: u64, lang: str, lines: 
         }
         i = t.nodes[i].next.to_u64()
     }
+}
+
+priv fn g_html_tag(t: themble_grammars.Tree, i: u64, kind: str) -> str needs { themble_grammars.TreeSitter } {
+    let start: u64 = if kind == "self_closing_tag" { i } else {
+        let .Some(tag) = g_child_node(t, i, "", "start_tag") else { return "" }
+        tag
+    }
+    g_child(t, start, "", "tag_name")
+}
+
+priv fn g_html_attribute(t: themble_grammars.Tree, i: u64, kind: str, wanted: str) -> str needs { themble_grammars.TreeSitter } {
+    let start: u64 = if kind == "self_closing_tag" { i } else {
+        let .Some(tag) = g_child_node(t, i, "", "start_tag") else { return "" }
+        tag
+    }
+    let j = start + 1
+    while j < t.nodes[start].next.to_u64() {
+        if g_kind(t, j) == "attribute" && g_child(t, j, "", "attribute_name") == wanted {
+            return g_descendant_kind(t, j, "attribute_value")
+        }
+        j = t.nodes[j].next.to_u64()
+    }
+    ""
+}
+
+priv fn g_css_name(t: themble_grammars.Tree, i: u64, kind: str) -> str needs { themble_grammars.TreeSitter } {
+    if kind == "rule_set" { return g_child(t, i, "", "selectors") }
+    if kind == "declaration" { return g_child(t, i, "", "property_name") }
+    if kind == "keyframes_statement" { return g_child(t, i, "", "keyframes_name") }
+    if kind == "at_rule" { return g_child(t, i, "", "at_keyword") }
+    if kind == "import_statement" { return g_descendant_kind(t, i, "string_content") }
+    if kind == "keyframe_block" {
+        let j = i + 1
+        while j < t.nodes[i].next.to_u64() {
+            if t.nodes[j].flags & themble_grammars.NAMED != 0 { return g_text(t, j) }
+            j = t.nodes[j].next.to_u64()
+        }
+        return ""
+    }
+    if kind == "media_statement" {
+        let query = g_child(t, i, "", "binary_query")
+        if !query.is_empty() { return query }
+        let feature = g_child(t, i, "", "feature_query")
+        if !feature.is_empty() { return feature }
+        return g_child(t, i, "", "keyword_query")
+    }
+    if kind == "supports_statement" || kind == "scope_statement" {
+        let feature = g_child(t, i, "", "feature_query")
+        if !feature.is_empty() { return feature }
+        return g_child(t, i, "", "binary_query")
+    }
+    ""
+}
+
+priv fn g_key_name(t: themble_grammars.Tree, i: u64, kind: str, lang: str) -> str needs { themble_grammars.TreeSitter } {
+    if lang == "json" && kind == "pair" { return g_unquote(g_child(t, i, "key", "")) }
+    if lang == "toml" && (kind == "pair" || kind == "table" || kind == "table_array_element") {
+        let name = g_child(t, i, "", "bare_key")
+        if !name.is_empty() { return name }
+        let dotted = g_child(t, i, "", "dotted_key")
+        if !dotted.is_empty() { return dotted }
+        return g_unquote(g_child(t, i, "", "quoted_key"))
+    }
+    if lang == "yaml" && (kind == "block_mapping_pair" || kind == "flow_pair") { return g_child(t, i, "key", "") }
+    ""
+}
+
+priv fn g_markdown_heading(t: themble_grammars.Tree, i: u64) -> str needs { themble_grammars.TreeSitter } {
+    let heading = g_child_node(t, i, "", "atx_heading")
+    let h = if heading is .Some(_) { heading } else { g_child_node(t, i, "", "setext_heading") }
+    let .Some(at) = h else { return "" }
+    g_child(t, at, "heading_content", "").trim().clone()
 }
 
 priv fn g_symbol(t: themble_grammars.Tree, i: u64, kind: str, line: u64, lang: str) -> Option<GraphSymbol> needs { themble_grammars.TreeSitter } {
@@ -121,6 +203,41 @@ priv fn g_symbol(t: themble_grammars.Tree, i: u64, kind: str, line: u64, lang: s
         let name = g_child(t, i, "", "arguments").split("(")[0].split(",")[0].trim()
         if name.is_empty() { return .None }
         return .Some(GraphSymbol { name: move name, kind: k.clone(), line: line })
+    }
+    if lang == "html" {
+        let tag = g_html_tag(t, i, kind)
+        if tag.is_empty() { return .None }
+        return .Some(GraphSymbol { name: tag, kind: "element", line: line })
+    }
+    if lang == "css" {
+        let k = match kind {
+            "rule_set" => "rule",
+            "declaration" => "property",
+            "keyframes_statement" => "keyframes",
+            "keyframe_block" => "keyframe",
+            "media_statement" => "media",
+            "supports_statement" => "supports",
+            "scope_statement" => "scope",
+            "import_statement" => "import",
+            "at_rule" | "charset_statement" | "namespace_statement" | "postcss_statement" => "at_rule",
+            _ => return .None,
+        }
+        let name = g_css_name(t, i, kind)
+        if name.is_empty() { return .None }
+        return .Some(GraphSymbol { name: move name, kind: k.clone(), line: line })
+    }
+    if lang == "json" || lang == "toml" || lang == "yaml" {
+        let k = if kind == "pair" || kind == "block_mapping_pair" || kind == "flow_pair" { "key"
+            } else if kind == "table" || kind == "table_array_element" { "table"
+            } else { return .None }
+        let name = g_key_name(t, i, kind, lang)
+        if name.is_empty() { return .None }
+        return .Some(GraphSymbol { name: move name, kind: k.clone(), line: line })
+    }
+    if lang == "markdown" && kind == "section" {
+        let name = g_markdown_heading(t, i)
+        if name.is_empty() { return .None }
+        return .Some(GraphSymbol { name: move name, kind: "section", line: line })
     }
     let k = match kind {
         "function_item" | "function_declaration" | "function_definition" | "function" => "function",
@@ -171,6 +288,57 @@ priv fn g_symbol(t: themble_grammars.Tree, i: u64, kind: str, line: u64, lang: s
     if name.is_empty() { name = g_descendant_field(t, i, "name") }
     if name.is_empty() { return .None }
     .Some(GraphSymbol { name: move name, kind: k.clone(), line: line })
+}
+
+priv fn g_symbol_all(t: themble_grammars.Tree, i: u64, kind: str, line: u64, lang: str) -> Vec<GraphSymbol> needs { themble_grammars.TreeSitter } {
+    let symbols: Vec<GraphSymbol> = []
+    if lang == "html" {
+        if g_symbol(t, i, kind, line, lang) is .Some(s) {
+            let tag = s.name.clone()
+            symbols.push(s)
+            for attr in ["id", "class", "name"] {
+                let value = g_html_attribute(t, i, kind, attr)
+                if !value.is_empty() {
+                    let seen = for existing in symbols {
+                        if existing.name == value { break true }
+                    } else { false }
+                    if !seen { symbols.push(GraphSymbol { name: value, kind: "element", line: line }) }
+                }
+            }
+            if tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" {
+                let text = g_child(t, i, "", "text")
+                if !text.is_empty() { symbols.push(GraphSymbol { name: text, kind: "heading", line: line }) }
+            }
+        }
+        return symbols
+    }
+    if lang == "css" {
+        if g_symbol(t, i, kind, line, lang) is .Some(s) {
+            let name = s.name.clone()
+            symbols.push(s)
+            if kind == "rule_set" {
+                for selector in name.split(",") {
+                    let part = selector.trim().clone()
+                    if !part.is_empty() {
+                        let seen = for existing in symbols {
+                            if existing.name == part { break true }
+                        } else { false }
+                        if !seen { symbols.push(GraphSymbol { name: part, kind: "rule", line: line }) }
+                    }
+                }
+            }
+        }
+        return symbols
+    }
+    if lang == "markdown" && kind == "section" {
+        if g_symbol(t, i, kind, line, lang) is .Some(s) {
+            symbols.push(GraphSymbol { name: s.name.clone(), kind: "heading", line: line })
+            symbols.push(s)
+        }
+        return symbols
+    }
+    if g_symbol(t, i, kind, line, lang) is .Some(s) { symbols.push(s) }
+    symbols
 }
 
 priv fn g_unquote(s: str) -> str {
@@ -357,6 +525,20 @@ priv fn g_import(t: themble_grammars.Tree, i: u64, k: str, lang: str, mut f: Gra
                 for j in i + 1..t.nodes[i].next.to_u64() {
                     if g_kind(t, j) == "string" { f.raw_imports.push(g_unquote(g_text(t, j))); break }
                 }
+            }
+        },
+        "start_tag" | "self_closing_tag" => {
+            if lang != "html" { return }
+            let j = i + 1
+            while j < t.nodes[i].next.to_u64() {
+                if g_kind(t, j) == "attribute" {
+                    let name = g_child(t, j, "", "attribute_name")
+                    if name == "src" || name == "href" {
+                        let value = g_descendant_kind(t, j, "attribute_value")
+                        if !value.is_empty() && !value.starts_with("#") { f.raw_imports.push(value) }
+                    }
+                }
+                j = t.nodes[j].next.to_u64()
             }
         },
         _ => {},

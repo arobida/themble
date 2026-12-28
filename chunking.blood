@@ -211,8 +211,245 @@ fn chunking_is_definition(language: str, kind: str) -> bool {
             "class_definition" | "mixin_declaration" | "enum_declaration" | "extension_declaration" | "function_signature" | "method_signature" => true,
             _ => false,
         },
+        "html" => match kind {
+            "element" | "self_closing_tag" | "script_element" | "style_element" => true,
+            _ => false,
+        },
+        "css" => match kind {
+            "rule_set" | "media_statement" | "supports_statement" | "scope_statement" | "keyframes_statement" | "keyframe_block" | "at_rule" | "declaration" | "import_statement" | "charset_statement" | "namespace_statement" | "postcss_statement" => true,
+            _ => false,
+        },
+        "json" => kind == "pair",
+        "toml" => match kind {
+            "pair" | "table" | "table_array_element" => true,
+            _ => false,
+        },
+        "yaml" => kind == "block_mapping_pair" || kind == "flow_pair",
+        "markdown" => match kind {
+            "section" | "paragraph" | "fenced_code_block" | "list" | "block_quote" | "html_block" | "thematic_break" => true,
+            _ => false,
+        },
         _ => false,
     }
+}
+
+fn chunking_is_transparent(language: str, kind: str) -> bool {
+    match language {
+        "json" => kind == "document" || kind == "object" || kind == "array",
+        "toml" => kind == "document" || kind == "inline_table" || kind == "array",
+        "yaml" => match kind {
+            "document" | "block_node" | "block_mapping" | "block_sequence" | "block_sequence_item" | "flow_node" | "flow_mapping" | "flow_sequence" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn chunking_html_is_container(source: str, tree: themble_grammars.Tree, node: u64, kind: str) -> bool needs { themble_grammars.TreeSitter } {
+    if kind != "element" { return false }
+    let .Some(tag) = chunking_html_tag(source, tree, node, kind) else { return false }
+    if tag == "html" || tag == "head" || tag == "body" { return true }
+    if tag == "div" || tag == "span" {
+        if chunking_html_attribute(source, tree, node, kind, "id") is .Some(_) { return false }
+        if chunking_html_attribute(source, tree, node, kind, "class") is .Some(_) { return false }
+        if chunking_html_attribute(source, tree, node, kind, "name") is .Some(_) { return false }
+        return true
+    }
+    false
+}
+
+fn chunking_is_recursive(language: str, node_kind: str, definition_kind: str) -> bool {
+    if language == "html" {
+        return node_kind == "element" || node_kind == "self_closing_tag" || node_kind == "script_element" || node_kind == "style_element"
+    }
+    if language == "css" {
+        return node_kind == "rule_set" || node_kind == "media_statement" || node_kind == "supports_statement" || node_kind == "scope_statement" || node_kind == "keyframes_statement" || node_kind == "keyframe_block" || node_kind == "at_rule"
+    }
+    if language == "json" { return node_kind == "pair" }
+    if language == "toml" { return node_kind == "pair" || node_kind == "table" || node_kind == "table_array_element" }
+    if language == "yaml" { return node_kind == "block_mapping_pair" || node_kind == "flow_pair" }
+    if language == "markdown" { return node_kind == "section" }
+    node_kind == "impl_item" || node_kind == "mod_item" || node_kind == "class_definition" || node_kind == "class_declaration" || node_kind == "interface_declaration"
+        || node_kind == "namespace_declaration" || node_kind == "file_scoped_namespace_declaration" || node_kind == "struct_declaration" || node_kind == "record_declaration"
+        || node_kind == "object_declaration" || node_kind == "trait_definition" || node_kind == "object_definition" || node_kind == "enum_declaration"
+        || node_kind == "mixin_declaration" || node_kind == "extension_declaration" || node_kind == "protocol_declaration"
+        || language == "haskell" && (node_kind == "class" || node_kind == "instance")
+        || definition_kind == "elixir_module"
+}
+
+fn chunking_container(tree: themble_grammars.Tree, node: u64, language: str, kind: str, definition_kind: str) -> Option<u64> needs { themble_grammars.TreeSitter } {
+    if language == "elixir" && definition_kind == "elixir_module" { return chunking_child_kind(tree, node, "do_block") }
+    if language == "dart" && kind == "mixin_declaration" { return chunking_child_kind(tree, node, "class_body") }
+    if language == "html" {
+        if kind == "element" || kind == "self_closing_tag" || kind == "script_element" || kind == "style_element" { return .Some(node) }
+    }
+    if language == "markdown" && kind == "section" { return .Some(node) }
+    if language == "css" {
+        if kind == "keyframes_statement" { return chunking_child_kind(tree, node, "keyframe_block_list") }
+        if kind == "rule_set" || kind == "media_statement" || kind == "supports_statement" || kind == "scope_statement" || kind == "keyframe_block" || kind == "at_rule" {
+            return chunking_child_kind(tree, node, "block")
+        }
+    }
+    if language == "json" && kind == "pair" { return chunking_field(tree, node, "value") }
+    if language == "toml" {
+        if kind == "table" || kind == "table_array_element" { return .Some(node) }
+        if kind == "pair" {
+            if chunking_child_kind(tree, node, "inline_table") is .Some(inner) { return .Some(inner) }
+            return chunking_child_kind(tree, node, "array")
+        }
+    }
+    if language == "yaml" && (kind == "block_mapping_pair" || kind == "flow_pair") {
+        return chunking_field(tree, node, "value")
+    }
+    let body = chunking_field(tree, node, "body")
+    if body is .Some(b) { return .Some(b) }
+    chunking_field(tree, node, "declarations")
+}
+
+fn chunking_descendant_kind(tree: themble_grammars.Tree, node: u64, kind: str) -> Option<u64> needs { themble_grammars.TreeSitter } {
+    let i = node + 1
+    while i < tree.nodes[node].next.to_u64() {
+        if tree.nodes[i].flags & themble_grammars.NAMED != 0 && chunking_kind(tree.lang, tree.nodes[i].kind) == kind {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+fn chunking_unquote(s: str) -> str {
+    let text = s.trim()
+    if text.len() >= 2 {
+        let first = text.byte(0)
+        let last = text.byte(text.len() - 1)
+        if (first == '"' && last == '"') || (first == '\'' && last == '\'') || (first == '`' && last == '`') {
+            return text[1..text.len() - 1].clone()
+        }
+    }
+    text.clone()
+}
+
+fn chunking_html_tag(source: str, tree: themble_grammars.Tree, node: u64, kind: str) -> Option<str> needs { themble_grammars.TreeSitter } {
+    let tag_node: Option<u64> = if kind == "self_closing_tag" {
+        chunking_child_kind(tree, node, "tag_name")
+    } else {
+        let .Some(start) = chunking_child_kind(tree, node, "start_tag") else { return .None }
+        chunking_child_kind(tree, start, "tag_name")
+    }
+    let .Some(tag) = tag_node else { return .None }
+    .Some(source[tree.nodes[tag].start.to_u64()..tree.nodes[tag].end.to_u64()].clone())
+}
+
+fn chunking_html_attribute(source: str, tree: themble_grammars.Tree, node: u64, kind: str, wanted: str) -> Option<str> needs { themble_grammars.TreeSitter } {
+    let start: u64 = if kind == "self_closing_tag" { node } else {
+        let .Some(tag) = chunking_child_kind(tree, node, "start_tag") else { return .None }
+        tag
+    }
+    let i = start + 1
+    while i < tree.nodes[start].next.to_u64() {
+        if chunking_kind(tree.lang, tree.nodes[i].kind) == "attribute" {
+            let .Some(name_node) = chunking_child_kind(tree, i, "attribute_name") else { i = tree.nodes[i].next.to_u64(); continue }
+            let name = source[tree.nodes[name_node].start.to_u64()..tree.nodes[name_node].end.to_u64()]
+            if name == wanted {
+                let .Some(value) = chunking_descendant_kind(tree, i, "attribute_value") else { return .None }
+                return .Some(source[tree.nodes[value].start.to_u64()..tree.nodes[value].end.to_u64()].clone())
+            }
+        }
+        i = tree.nodes[i].next.to_u64()
+    }
+    .None
+}
+
+fn chunking_css_name(source: str, tree: themble_grammars.Tree, node: u64, kind: str) -> Option<str> needs { themble_grammars.TreeSitter } {
+    let child: Option<u64> = if kind == "rule_set" { chunking_child_kind(tree, node, "selectors")
+        } else if kind == "declaration" { chunking_child_kind(tree, node, "property_name")
+        } else if kind == "keyframes_statement" { chunking_child_kind(tree, node, "keyframes_name")
+        } else if kind == "at_rule" { chunking_child_kind(tree, node, "at_keyword")
+        } else if kind == "import_statement" { chunking_descendant_kind(tree, node, "string_content")
+        } else if kind == "media_statement" {
+            let query = chunking_child_kind(tree, node, "binary_query")
+            if query.is_some() { query } else {
+                let feature = chunking_child_kind(tree, node, "feature_query")
+                if feature.is_some() { feature } else { chunking_child_kind(tree, node, "keyword_query") }
+            }
+        } else if kind == "supports_statement" || kind == "scope_statement" {
+            let feature = chunking_child_kind(tree, node, "feature_query")
+            if feature.is_some() { feature } else { chunking_child_kind(tree, node, "binary_query") }
+        } else if kind == "keyframe_block" {
+            chunking_first_named_child(tree, node)
+        } else { .None }
+    let .Some(n) = child else { return .None }
+    .Some(source[tree.nodes[n].start.to_u64()..tree.nodes[n].end.to_u64()].trim().clone())
+}
+
+fn chunking_key_name(source: str, tree: themble_grammars.Tree, node: u64, language: str, kind: str) -> Option<str> needs { themble_grammars.TreeSitter } {
+    let n: Option<u64> = if language == "json" && kind == "pair" {
+        chunking_field(tree, node, "key")
+    } else if language == "toml" && (kind == "pair" || kind == "table" || kind == "table_array_element") {
+        let bare = chunking_child_kind(tree, node, "bare_key")
+        if bare.is_some() { bare } else {
+            let dotted = chunking_child_kind(tree, node, "dotted_key")
+            if dotted.is_some() { dotted } else { chunking_child_kind(tree, node, "quoted_key") }
+        }
+    } else if language == "yaml" && (kind == "block_mapping_pair" || kind == "flow_pair") {
+        chunking_field(tree, node, "key")
+    } else { .None }
+    let .Some(key) = n else { return .None }
+    let text = source[tree.nodes[key].start.to_u64()..tree.nodes[key].end.to_u64()].trim()
+    if language == "json" || language == "toml" { return .Some(chunking_unquote(text)) }
+    .Some(text.clone())
+}
+
+fn chunking_markdown_heading(source: str, tree: themble_grammars.Tree, node: u64) -> Option<str> needs { themble_grammars.TreeSitter } {
+    let heading = chunking_child_kind(tree, node, "atx_heading")
+    let h = if heading.is_some() { heading } else { chunking_child_kind(tree, node, "setext_heading") }
+    let .Some(at) = h else { return .None }
+    let .Some(content) = chunking_field(tree, at, "heading_content") else { return .None }
+    .Some(source[tree.nodes[content].start.to_u64()..tree.nodes[content].end.to_u64()].trim().clone())
+}
+
+fn chunking_symbol_names(source: str, tree: themble_grammars.Tree, node: u64, language: str, kind: str) -> Vec<str> needs { themble_grammars.TreeSitter } {
+    let names: Vec<str> = []
+    if language == "html" {
+        if chunking_html_tag(source, tree, node, kind) is .Some(tag) {
+            let heading: Option<u64> = if tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" {
+                chunking_child_kind(tree, node, "text")
+            } else { .None }
+            names.push(tag)
+            for attr in ["id", "class", "name"] {
+                if chunking_html_attribute(source, tree, node, kind, attr) is .Some(value) {
+                    if !names.contains(value.clone()) { names.push(value) }
+                }
+            }
+            if heading is .Some(text) {
+                let name = source[tree.nodes[text].start.to_u64()..tree.nodes[text].end.to_u64()].trim().clone()
+                if !names.contains(name.clone()) { names.push(name) }
+            }
+        }
+        return names
+    }
+    if language == "css" {
+        if chunking_css_name(source, tree, node, kind) is .Some(name) {
+            names.push(name.clone())
+            if kind == "rule_set" {
+                for selector in name.split(",") {
+                    let part = selector.trim().clone()
+                    if !part.is_empty() && !names.contains(part.clone()) { names.push(part) }
+                }
+            }
+        }
+        return names
+    }
+    if language == "json" || language == "toml" || language == "yaml" {
+        if chunking_key_name(source, tree, node, language, kind) is .Some(name) { names.push(name) }
+        return names
+    }
+    if language == "markdown" && kind == "section" {
+        if chunking_markdown_heading(source, tree, node) is .Some(name) { names.push(name) }
+        return names
+    }
+    if chunking_symbol_name(source, tree, node, language) is .Some(name) { names.push(name) }
+    names
 }
 
 fn chunking_leading_doc(source: str, start: u64, end: u64) -> bool {
@@ -265,6 +502,10 @@ fn chunking_collect(tree: themble_grammars.Tree, parent: u64, source: str, langu
             if attr == "#[cfg(test)]" || attr == "#[test]" || attr.ends_with("::test]") { annotated = true }
             continue
         }
+        if chunking_is_transparent(language, kind) || (language == "html" && chunking_html_is_container(source, tree, child, kind)) {
+            chunking_collect(tree, child, source, language, chunking_owned_scope(scope), inherited_test, mut out)
+            continue
+        }
         let attached = std.mem.take(mut docs)
         let start: u64 = child_start
         let have = false
@@ -315,25 +556,20 @@ fn chunking_collect(tree: themble_grammars.Tree, parent: u64, source: str, langu
             }
         }
         if language == "java" && source[child_start..child_end].starts_with("@Test") { is_test = true }
-        let name = chunking_symbol_name(source, tree, node, language)
+        let names = chunking_symbol_names(source, tree, node, language, node_kind)
         let symbols: Vec<SymbolSpan> = []
-        symbols.push(SymbolSpan { start: start, declaration: node_start, end: child_end, name: move name, docs: move attached })
+        if names.is_empty() {
+            symbols.push(SymbolSpan { start: start, declaration: node_start, end: child_end, name: .None, docs: std.mem.take(mut attached) })
+        } else {
+            let i: u64 = 0
+            while i < names.len() {
+                symbols.push(SymbolSpan { start: start, declaration: node_start, end: child_end, name: .Some(names[i].clone()), docs: attached.clone() })
+                i += 1
+            }
+        }
         out.push(ChunkBoundary { symbols: move symbols, scope: scope.clone(), is_test: is_test, start: start, end: 0 })
-        let recurse = node_kind == "impl_item" || node_kind == "mod_item" || node_kind == "class_definition" || node_kind == "class_declaration" || node_kind == "interface_declaration"
-            || node_kind == "namespace_declaration" || node_kind == "file_scoped_namespace_declaration" || node_kind == "struct_declaration" || node_kind == "record_declaration"
-            || node_kind == "object_declaration" || node_kind == "trait_definition" || node_kind == "object_definition" || node_kind == "enum_declaration"
-            || node_kind == "mixin_declaration" || node_kind == "extension_declaration" || node_kind == "protocol_declaration"
-            || language == "haskell" && (node_kind == "class" || node_kind == "instance")
-            || definition_kind == "elixir_module"
-        if recurse {
-            let elixir_body: Option<u64> = if language == "elixir" && definition_kind == "elixir_module" { chunking_child_kind(tree, node, "do_block") } else { .None }
-            let dart_body: Option<u64> = if language == "dart" && node_kind == "mixin_declaration" { chunking_child_kind(tree, node, "class_body") } else { .None }
-            let body = chunking_field(tree, node, "body")
-            let declarations = chunking_field(tree, node, "declarations")
-            let container: Option<u64> = if body is .Some(b) { .Some(b)
-                } else if declarations is .Some(d) { .Some(d)
-                } else if elixir_body is .Some(e) { .Some(e)
-                } else { dart_body }
+        if chunking_is_recursive(language, node_kind, definition_kind) {
+            let container = chunking_container(tree, node, language, node_kind, definition_kind)
             if container is .Some(body) {
                 let header: view str = source[node_start..tree.nodes[body].start.to_u64()]
                 let from = chunking_trim_start_at(header)

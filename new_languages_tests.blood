@@ -118,6 +118,74 @@ test "graph extracts Dart types functions and imports" {
     }
 }
 
+test "graph extracts HTML elements, resources, and headings" {
+    provide { themble_grammars.TreeSitter } {
+        let source = "<html><body><section id=\"intro\"><h1>Hello</h1><p>Text</p></section><script src=\"app.js\"></script><link href=\"style.css\" rel=\"stylesheet\"></body></html>"
+        let .Some(f) = graph_extract("index.html", "html", source) else { assert false; return }
+        assert graph_symbol(f, "element", "section")
+        assert graph_symbol(f, "element", "intro")
+        assert graph_symbol(f, "heading", "Hello")
+        assert graph_symbol(f, "element", "script")
+        assert f.raw_imports.contains("app.js")
+        assert f.raw_imports.contains("style.css")
+    }
+}
+
+test "graph extracts CSS rules media queries and imports" {
+    provide { themble_grammars.TreeSitter } {
+        let source = "@import \"theme.css\";\n.first { color: red; }\n@media screen { .nested { color: blue; } }\n"
+        let .Some(f) = graph_extract("style.css", "css", source) else { assert false; return }
+        assert graph_symbol(f, "import", "theme.css")
+        assert graph_symbol(f, "rule", ".first")
+        assert graph_symbol(f, "property", "color")
+        assert graph_symbol(f, "media", "screen")
+        assert graph_symbol(f, "rule", ".nested")
+        assert f.raw_imports.contains("theme.css")
+    }
+}
+
+test "graph extracts JSON TOML and YAML keys" {
+    provide { themble_grammars.TreeSitter } {
+        let json = "{\"first\": {\"value\": 1}, \"second\": [true, false]}"
+        let .Some(jf) = graph_extract("config.json", "json", json) else { assert false; return }
+        for key in ["first", "value", "second"] { assert graph_symbol(jf, "key", key) }
+
+        let toml = "title = \"demo\"\n[owner]\nname = \"Ada\"\n[[products]]\nname = \"one\"\n"
+        let .Some(tf) = graph_extract("config.toml", "toml", toml) else { assert false; return }
+        assert graph_symbol(tf, "key", "title")
+        assert graph_symbol(tf, "table", "owner")
+        assert graph_symbol(tf, "key", "name")
+        assert graph_symbol(tf, "table", "products")
+
+        let yaml = "first:\n  value: 1\nsecond:\n  - one\n  - two\n"
+        let .Some(yf) = graph_extract("config.yaml", "yaml", yaml) else { assert false; return }
+        for key in ["first", "value", "second"] { assert graph_symbol(yf, "key", key) }
+    }
+}
+
+test "graph extracts Markdown section and heading symbols" {
+    provide { themble_grammars.TreeSitter } {
+        let source = "# First\n\nText.\n\n## Second\n\nMore.\n"
+        let .Some(f) = graph_extract("README.md", "markdown", source) else { assert false; return }
+        assert graph_symbol(f, "section", "First")
+        assert graph_symbol(f, "heading", "First")
+        assert graph_symbol(f, "section", "Second")
+        assert graph_symbol(f, "heading", "Second")
+    }
+}
+
+test "tree symbols include config and document structure" {
+    provide { themble_grammars.TreeSitter } {
+        let markdown = std.bytes.Bytes.new()
+        tree_symbols("# First\n\n## Second\n", "README.md", mut markdown)
+        assert (markdown.to_str() ?? "") == "  (First, Second)"
+
+        let json = std.bytes.Bytes.new()
+        tree_symbols("{\"first\": 1, \"second\": 2}", "config.json", mut json)
+        assert (json.to_str() ?? "") == "  (first, second)"
+    }
+}
+
 test "chunking uses new language grammars and preserves source" {
     provide { themble_grammars.TreeSitter } {
         let pad = std.text.repeat("x", DESIRED_CHUNK_LENGTH_CHARS)
@@ -130,6 +198,12 @@ test "chunking uses new language grammars and preserves source" {
             ("main.zig", "zig", "pub fn main() void { const x = \"$pad\"; }\nfn helper() void { const y = \"$pad\"; }\n", "main", "helper"),
             ("foo.ex", "elixir", "defmodule Foo do\n  def foo do\n    x = \"$pad\"\n  end\n  def bar do\n    y = \"$pad\"\n  end\nend\n", "foo", "bar"),
             ("main.dart", "dart", "class Foo {\n  void a() { /* $pad */ }\n  void b() { /* $pad */ }\n}\nvoid main() {}\n", "a", "b"),
+            ("index.html", "html", "<html>\n<body>\n<section id=\"first\">\n<h1>First</h1>\n<p>$pad</p>\n</section>\n<section id=\"second\">\n<h2>Second</h2>\n<p>$pad</p>\n</section>\n</body>\n</html>\n", "first", "second"),
+            ("style.css", "css", ".first {\n  content: \"$pad\";\n}\n.second {\n  content: \"$pad\";\n}\n", ".first", ".second"),
+            ("config.json", "json", "{\n  \"first\": \"$pad\",\n  \"second\": \"$pad\"\n}\n", "first", "second"),
+            ("config.toml", "toml", "[first]\nvalue = \"$pad\"\n[second]\nvalue = \"$pad\"\n", "first", "second"),
+            ("config.yaml", "yaml", "first: $pad\nsecond: $pad\n", "first", "second"),
+            ("README.md", "markdown", "# First\n\n$pad\n\n# Second\n\n$pad\n", "First", "Second"),
         ]
         for (path, lang, source, first, second) in cases {
             let chunks = chunk_source(source, path.clone(), .Some(lang.clone()))
