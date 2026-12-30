@@ -1,0 +1,321 @@
+namespace themble
+
+priv fn scss_skip_comment_or_string(mut s: Scanner) -> bool {
+    if s.starts_with("//") {
+        let _ = s.skip_line_comment()
+        return true
+    }
+    if s.starts_with("/*") {
+        let _ = s.skip_block_comment("/*", "*/", false)
+        return true
+    }
+    let b = s.peek()
+    if b == .Some('"') || b == .Some('\'') {
+        let _ = s.skip_quoted(b ?? '"', QuoteOptions { doubled: false, backslash: true })
+        return true
+    }
+    false
+}
+
+priv fn scss_extract_quoted_strings(text: view str) -> Vec<str> {
+    let out: Vec<str> = []
+    let p = Scanner.new(text.to_owned())
+    while !p.eof() {
+        let b = p.peek()
+        if b == .Some('"') || b == .Some('\'') {
+            let r = p.skip_quoted(b ?? '"', QuoteOptions { doubled: false, backslash: true })
+            if r.end >= r.start + 2 {
+                let inner = p.src[r.start + 1..r.end - 1].trim()
+                if !inner.is_empty() && !out.contains(inner) {
+                    out.push(inner)
+                }
+            }
+            continue
+        }
+        if p.starts_with("//") { let _ = p.skip_line_comment(); continue }
+        if p.starts_with("/*") { let _ = p.skip_block_comment("/*", "*/", false); continue }
+        let step = if p.src.byte(p.pos) < 128 { 1 } else { std.text.decode_char(p.src, p.pos).len }
+        if step == 0 { step = 1 }
+        p.advance_n(step)
+    }
+    out
+}
+
+priv fn scss_header_name(header: view str, kw_len: u64) -> str {
+    let rest = if header.len() > kw_len { header[kw_len..header.len()].trim() } else { "" }
+    let start: u64 = 0
+    let end: u64 = 0
+    while end < rest.len() {
+        let b = rest.byte(end)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b >= 128
+        if !ok { break }
+        if b < 128 { end += 1 } else {
+            let d = std.text.decode_char(rest, end)
+            if d.len == 0 { break }
+            end += d.len
+        }
+    }
+    if end > start { rest[start..end].clone() } else { "" }
+}
+
+priv fn scss_emit_item(
+    source: str,
+    decl_start: u64,
+    end: u64,
+    mut docs: DocCollector,
+    move symbols: Vec<NativeSymbol>,
+    mut items: Vec<NativeItem>,
+) {
+    let clamped_end = if end > source.len() { source.len() } else { end }
+    if decl_start >= clamped_end { return }
+    let attached = docs.take_before(source, decl_start, clamped_end)
+    let start = decl_start
+    if !attached.is_empty() && attached[0].start < start { start = attached[0].start }
+    items.push(NativeItem {
+        start: start,
+        declaration: decl_start,
+        end: clamped_end,
+        docs: move attached,
+        symbols: move symbols,
+        scope: .None,
+        is_test: false,
+    })
+}
+
+priv fn scss_scan_to_semi(mut s: Scanner) -> u64 {
+    let paren: i64 = 0
+    let brace: i64 = 0
+    while !s.eof() {
+        if scss_skip_comment_or_string(mut s) { continue }
+        let b = s.advance_byte()
+        if b == '(' { paren += 1 }
+        else if b == ')' && paren > 0 { paren -= 1 }
+        else if b == '{' { brace += 1 }
+        else if b == '}' && brace > 0 { brace -= 1 }
+        else if b == ';' && paren == 0 && brace == 0 { return s.pos }
+    }
+    s.pos
+}
+
+priv fn scss_scan_block_or_semi(mut s: Scanner) -> (u64, u64) {
+    let paren: i64 = 0
+    let header_end = s.pos
+    let saw_brace = false
+    let brace: i64 = 0
+    while !s.eof() {
+        if scss_skip_comment_or_string(mut s) { continue }
+        let b = s.src.byte(s.pos)
+        if b == '#' && s.peek_at(1) == .Some('{') {
+            s.advance_n(2)
+            let interp: i64 = 1
+            while !s.eof() && interp > 0 {
+                if scss_skip_comment_or_string(mut s) { continue }
+                let ib = s.advance_byte()
+                if ib == '{' { interp += 1 }
+                else if ib == '}' { interp -= 1 }
+            }
+            continue
+        }
+        let _ = s.advance_byte()
+        if !saw_brace {
+            if b == '(' { paren += 1 }
+            else if b == ')' && paren > 0 { paren -= 1 }
+            else if b == '{' && paren == 0 {
+                header_end = s.pos - 1
+                saw_brace = true
+                brace = 1
+            } else if b == ';' && paren == 0 {
+                return (s.pos - 1, s.pos)
+            }
+        } else {
+            if b == '{' { brace += 1 }
+            else if b == '}' {
+                brace -= 1
+                if brace == 0 { return (header_end, s.pos) }
+            }
+        }
+    }
+    if !saw_brace { header_end = s.pos }
+    (header_end, s.pos)
+}
+
+priv fn scss_symbols_for_header(header: view str, line: u64, mut raw_imports: Vec<str>) -> Vec<NativeSymbol> {
+    let h = header.trim()
+    let out: Vec<NativeSymbol> = []
+    if h.is_empty() { return out }
+    if h.starts_with("@use ") || h.starts_with("@forward ") || h.starts_with("@import ") {
+        for imp in scss_extract_quoted_strings(h) {
+            if !raw_imports.contains(imp) { raw_imports.push(imp.clone()) }
+            out.push(NativeSymbol { name: imp.clone(), kind: "import", line: line, show_in_tree: false })
+        }
+        return out
+    }
+    if h.starts_with("@mixin ") || h.starts_with("@mixin(") {
+        let name = scss_header_name(h, 6)
+        if !name.is_empty() { out.push(NativeSymbol { name: name, kind: "mixin", line: line, show_in_tree: true }) }
+        return out
+    }
+    if h.starts_with("=") {
+        let name = scss_header_name(h, 1)
+        if !name.is_empty() { out.push(NativeSymbol { name: name, kind: "mixin", line: line, show_in_tree: true }) }
+        return out
+    }
+    if h.starts_with("@function ") || h.starts_with("@function(") {
+        let name = scss_header_name(h, 9)
+        if !name.is_empty() { out.push(NativeSymbol { name: name, kind: "function", line: line, show_in_tree: true }) }
+        return out
+    }
+    if h.starts_with("@keyframes ") {
+        let name = scss_header_name(h, 10)
+        if !name.is_empty() { out.push(NativeSymbol { name: name, kind: "keyframes", line: line, show_in_tree: true }) }
+        return out
+    }
+    if h.starts_with("@media ") {
+        let name = h[6..h.len()].trim()
+        if !name.is_empty() { out.push(NativeSymbol { name: name, kind: "media", line: line, show_in_tree: true }) }
+        return out
+    }
+    if h.starts_with("@supports ") {
+        let name = h[9..h.len()].trim()
+        if !name.is_empty() { out.push(NativeSymbol { name: name, kind: "supports", line: line, show_in_tree: true }) }
+        return out
+    }
+    if h.starts_with("$") {
+        let colon = h.find(":") ?? h.len()
+        if colon < h.len() {
+            let name = h[0..colon].trim()
+            if !name.is_empty() { out.push(NativeSymbol { name: name, kind: "variable", line: line, show_in_tree: false }) }
+        }
+        return out
+    }
+    if h.starts_with("@") {
+        let p = Scanner.new(h[1..h.len()].clone())
+        let w = p.read_word()
+        if w.end > w.start {
+            out.push(NativeSymbol { name: "@${p.slice(w)}", kind: "at_rule", line: line, show_in_tree: true })
+        }
+        return out
+    }
+    for part in h.split(",") {
+        let sel = part.trim()
+        if !sel.is_empty() && !scss_contains_selector(out, sel) {
+            out.push(NativeSymbol { name: sel, kind: "rule", line: line, show_in_tree: true })
+        }
+    }
+    out
+}
+
+priv fn scss_contains_selector(xs: [NativeSymbol], name: str) -> bool {
+    for x in xs {
+        if x.name == name { return true }
+    }
+    false
+}
+
+priv fn scss_parse_indented(source: str) -> NativeParse {
+    let s = Scanner.new(source)
+    let docs = DocCollector.new()
+    let items: Vec<NativeItem> = []
+    let raw_imports: Vec<str> = []
+
+    while !s.eof() {
+        let line_start = s.pos
+        let line_num = s.line
+        let indent_end = line_start
+        while indent_end < source.len() && (source.byte(indent_end) == ' ' || source.byte(indent_end) == '\t') {
+            indent_end += 1
+        }
+        if indent_end >= source.len() || source.byte(indent_end) == '\n' || source.byte(indent_end) == '\r' {
+            let _ = s.skip_line_comment()
+            if !s.eof() && s.src.byte(s.pos) == '\n' { let _ = s.advance_byte() }
+            continue
+        }
+        if source.byte(indent_end) == '/' && indent_end + 1 < source.len() {
+            let next_b = source.byte(indent_end + 1)
+            if next_b == '/' {
+                s.pos = indent_end
+                let r = s.skip_line_comment()
+                if indent_end == line_start { docs.push_comment(source, r) }
+                if !s.eof() && s.src.byte(s.pos) == '\n' { let _ = s.advance_byte() }
+                continue
+            }
+            if next_b == '*' {
+                s.pos = indent_end
+                let r = s.skip_block_comment("/*", "*/", false)
+                if indent_end == line_start { docs.push_comment(source, r) }
+                continue
+            }
+        }
+        // Consume first line and any following indented or blank lines.
+        let header_range = s.skip_line_comment()
+        if !s.eof() && s.src.byte(s.pos) == '\n' { let _ = s.advance_byte() }
+        let item_end = header_range.end
+        while !s.eof() {
+            let peek = s.pos
+            let p_end = peek
+            while p_end < source.len() && (source.byte(p_end) == ' ' || source.byte(p_end) == '\t') {
+                p_end += 1
+            }
+            if p_end >= source.len() { break }
+            let pb = source.byte(p_end)
+            if pb == '\n' || pb == '\r' {
+                let _ = s.skip_line_comment()
+                if !s.eof() && s.src.byte(s.pos) == '\n' { let _ = s.advance_byte() }
+                continue
+            }
+            if p_end == peek { break }
+            let cont = s.skip_line_comment()
+            item_end = cont.end
+            if !s.eof() && s.src.byte(s.pos) == '\n' { let _ = s.advance_byte() }
+        }
+        let header = source[header_range.start..header_range.end]
+        let symbols = scss_symbols_for_header(header, line_num, mut raw_imports)
+        scss_emit_item(source, line_start, item_end, mut docs, move symbols, mut items)
+    }
+
+    NativeParse { items: move items, raw_imports: move raw_imports, package_name: .None }
+}
+
+/// Pure-Blood structural parser for SCSS (`.scss`) and indented Sass (`.sass`).
+pub fn scss_parse(path: str, source: str) -> NativeParse {
+    if std.text.ascii_lower_str(path).ends_with(".sass") {
+        return scss_parse_indented(source)
+    }
+    let s = Scanner.new(source)
+    let docs = DocCollector.new()
+    let items: Vec<NativeItem> = []
+    let raw_imports: Vec<str> = []
+
+    while !s.eof() {
+        s.skip_ws()
+        if s.eof() { break }
+        if s.starts_with("//") {
+            docs.push_comment(source, s.skip_line_comment())
+            continue
+        }
+        if s.starts_with("/*") {
+            docs.push_comment(source, s.skip_block_comment("/*", "*/", false))
+            continue
+        }
+        let decl_start = s.pos
+        let decl_line = s.line
+        if s.starts_with_ci("@use ") || s.starts_with_ci("@forward ") || s.starts_with_ci("@import ") {
+            let end = scss_scan_to_semi(mut s)
+            let symbols = scss_symbols_for_header(source[decl_start..end], decl_line, mut raw_imports)
+            scss_emit_item(source, decl_start, end, mut docs, move symbols, mut items)
+            continue
+        }
+        if s.peek() == .Some('$') {
+            let end = scss_scan_to_semi(mut s)
+            let symbols = scss_symbols_for_header(source[decl_start..end], decl_line, mut raw_imports)
+            scss_emit_item(source, decl_start, end, mut docs, move symbols, mut items)
+            continue
+        }
+        let (header_end, end) = scss_scan_block_or_semi(mut s)
+        let header = source[decl_start..header_end]
+        let symbols = scss_symbols_for_header(header, decl_line, mut raw_imports)
+        scss_emit_item(source, decl_start, end, mut docs, move symbols, mut items)
+    }
+
+    NativeParse { items: move items, raw_imports: move raw_imports, package_name: .None }
+}

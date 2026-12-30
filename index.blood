@@ -83,7 +83,16 @@ pub fn scan_graph(root: str, chunks: [Chunk]) -> DependencyGraph needs { std.sys
     graph_resolve(move files)
 }
 
-pub fn build_index(root: str, dense: bool, sparse: bool) -> Option<CodeIndex> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, themble_grammars.TreeSitter } {
+/// Channel selection for `build_index`.
+@derive(Copy)
+pub struct IndexOptions {
+    pub dense: bool = true
+    pub sparse: bool = true
+}
+
+pub fn build_index(root: str, opts: IndexOptions) -> Option<CodeIndex> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, themble_grammars.TreeSitter } {
+    let dense = opts.dense
+    let sparse = opts.sparse
     let chunks = scan_chunks(root)
     if chunks.is_empty() {
         std.sys.Stdio.eprintln("No supported files found")

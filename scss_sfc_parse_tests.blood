@@ -1,0 +1,95 @@
+namespace themble
+
+priv fn scss_test_joined(chunks: Vec<Chunk>) -> str {
+    let text: str = ""
+    for c in chunks { text.push(c.content) }
+    text
+}
+
+priv fn scss_test_has_sym(f: GraphFile, kind: str, name: str) -> bool {
+    for s in f.symbols {
+        if s.kind == kind && s.name == name { return true }
+    }
+    false
+}
+
+test "scss parser handles use/forward/import, mixins, functions, media, vars, and preserves bytes" {
+    provide { themble_grammars.TreeSitter } {
+        let pad = std.text.repeat("a", DESIRED_CHUNK_LENGTH_CHARS)
+        let src = "@use \"./tokens\";\n@forward \"./reset\";\n$$primary: #123456;\n// Button mixin\n@mixin button($$bg) {\n  background: $$bg;\n  content: \"$pad\";\n}\n@function double($$n) {\n  @return $$n * 2;\n}\n@keyframes fade {\n  from { opacity: 0; }\n  to { opacity: 1; }\n}\n@media (min-width: 768px) {\n  .btn { padding: 1rem; }\n}\n.btn, .btn-primary {\n  @include button($$primary);\n}\n"
+        let chunks = chunk_source(src, "app.scss", .Some("scss"))
+        assert chunks.len() >= 2
+        assert scss_test_joined(chunks) == src
+        let .Some(f) = graph_extract("app.scss", "scss", src) else { assert false; return }
+        assert f.raw_imports.contains("./tokens")
+        assert f.raw_imports.contains("./reset")
+        assert scss_test_has_sym(f, "variable", "$$primary")
+        assert scss_test_has_sym(f, "mixin", "button")
+        assert scss_test_has_sym(f, "function", "double")
+        assert scss_test_has_sym(f, "keyframes", "fade")
+        assert scss_test_has_sym(f, "media", "(min-width: 768px)")
+        assert scss_test_has_sym(f, "rule", ".btn")
+        assert scss_test_has_sym(f, "rule", ".btn-primary")
+    }
+}
+
+test "sass indented parser preserves bytes and extracts symbols" {
+    provide { themble_grammars.TreeSitter } {
+        let src = "@use \"./tokens\"\n=flex-center\n  display: flex\n.card\n  color: red\n"
+        let chunks = chunk_source(src, "app.sass", .Some("scss"))
+        assert chunks.len() >= 1
+        assert scss_test_joined(chunks) == src
+        let .Some(f) = graph_extract("app.sass", "scss", src) else { assert false; return }
+        assert f.raw_imports.contains("./tokens")
+        assert scss_test_has_sym(f, "mixin", "flex-center")
+        assert scss_test_has_sym(f, "rule", ".card")
+    }
+}
+
+test "vue and svelte SFC parsers extract script/style symbols, imports, and round trip UTF-8" {
+    provide { themble_grammars.TreeSitter } {
+        let vue = "<script setup lang=\"ts\">\nimport Card from './Card.vue'\nconst props = defineProps<{ title: string }>()\nexport function greet(name: string) { return name }\n</script>\n<template>\n  <div><h1>Café</h1></div>\n</template>\n<style scoped lang=\"scss\">\n@use \"./tokens\";\n.title { color: red; }\n</style>\n"
+        let chunks = chunk_source(vue, "App.vue", .Some("vue"))
+        assert chunks.len() >= 1
+        assert scss_test_joined(chunks) == vue
+        let packed = index_pack(chunks)
+        let .Some(unpacked) = index_unpack(packed, vue, "App.vue", .Some("vue")) else { assert false; return }
+        assert unpacked.len() >= 1
+        let .Some(vf) = graph_extract("App.vue", "vue", vue) else { assert false; return }
+        assert vf.raw_imports.contains("./Card.vue")
+        assert vf.raw_imports.contains("./tokens")
+        assert scss_test_has_sym(vf, "const", "props")
+        assert scss_test_has_sym(vf, "function", "greet")
+        assert scss_test_has_sym(vf, "rule", ".title")
+
+        let svelte = "<script lang=\"ts\">\nimport Modal from './Modal.svelte'\nexport let open = false\nfunction toggle() { open = !open }\n</script>\n<button on:click={toggle}>Toggle</button>\n<style>\n.open { display: block; }\n</style>\n"
+        let schunks = chunk_source(svelte, "Panel.svelte", .Some("svelte"))
+        assert schunks.len() >= 1
+        assert scss_test_joined(schunks) == svelte
+        let .Some(sf) = graph_extract("Panel.svelte", "svelte", svelte) else { assert false; return }
+        assert sf.raw_imports.contains("./Modal.svelte")
+        assert scss_test_has_sym(sf, "function", "toggle")
+        assert scss_test_has_sym(sf, "rule", ".open")
+    }
+}
+
+test "graph resolves scss partials and vue/svelte component imports" {
+    provide { themble_grammars.TreeSitter } {
+        assert has_structural_parser("a.scss", "scss")
+        assert has_structural_parser("a.sass", "scss")
+        assert has_structural_parser("App.vue", "vue")
+        assert has_structural_parser("Panel.svelte", "svelte")
+        let files: Map<str, GraphFile> = Map.new()
+        let .Some(tokens) = graph_extract("styles/_tokens.scss", "scss", "$$bg: #fff;\n") else { assert false; return }
+        let .Some(main_scss) = graph_extract("styles/main.scss", "scss", "@use \"./tokens\";\n.app { color: black; }\n") else { assert false; return }
+        let .Some(card) = graph_extract("src/Card.vue", "vue", "<template><div/></template>\n") else { assert false; return }
+        let .Some(app) = graph_extract("src/App.vue", "vue", "<script>\nimport Card from './Card'\n</script>\n") else { assert false; return }
+        files.insert("styles/_tokens.scss", move tokens)
+        files.insert("styles/main.scss", move main_scss)
+        files.insert("src/Card.vue", move card)
+        files.insert("src/App.vue", move app)
+        let g = graph_resolve(move files)
+        assert graph_impact(g, "styles/_tokens.scss").contains("styles/main.scss")
+        assert graph_impact(g, "src/Card.vue").contains("src/App.vue")
+    }
+}

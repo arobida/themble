@@ -341,7 +341,7 @@ pub fn search_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env
     }
     let path = if related { args.positionals.get_cloned(2) ?? "." } else { args.positionals.get_cloned(1) ?? "." }
     if related {
-        let .Some(idx) = build_index(path, true, false) else { return 1 }
+        let .Some(idx) = build_index(path, IndexOptions { dense: true, sparse: false }) else { return 1 }
         let lookup = search_cli_norm_file(path, raw_file)
         let .Some(results) = search_related(idx, lookup, line, args.top_k) else {
             std.sys.Stdio.eprintln("No chunk found at $raw_file:$line.")

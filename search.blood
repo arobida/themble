@@ -89,7 +89,7 @@ fn search_prepare(root: str, query: str) -> Option<(CodeIndex, SearchQuery)> nee
     scope {
         let dense_task = fork { search_encode_dense(dense_source, query) }
         let sparse_task = fork { search_encode_sparse(sparse_source, query) }
-        let idx = build_index(root, true, true)
+        let idx = build_index(root, IndexOptions { dense: true, sparse: true })
         let dense = std.tasks.Task.join_ok(move dense_task)
         let sparse = std.tasks.Task.join_ok(move sparse_task)
         let .Some(i) = move idx else { return .None }

@@ -24,25 +24,25 @@ fn agents() -> Vec<Agent> needs { std.sys.Env, std.sys.Fs } fails { BadConfig } 
     if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(x) && std.path.is_abs(x) { config = x }
     let code = if std.sys.Fs.exists("$home/Library") ?? false { "$home/Library/Application Support/Code/User" } else { "$config/Code/User" }
     let all = [
-        agent("claude", "$home/.claude", "$home/.claude.json", "mcpServers", .Typed),
-        agent("codex", "$home/.codex", "$home/.codex/config.toml", "mcp_servers", .Toml),
-        agent("cursor", "$home/.cursor", "$home/.cursor/mcp.json", "mcpServers", .Typed),
-        agent("gemini", "$home/.gemini", "$home/.gemini/settings.json", "mcpServers", .Typed),
-        agent("antigravity", "$home/.gemini/antigravity-cli", "$home/.gemini/config/mcp_config.json", "mcpServers", .Typed),
-        agent("copilot", "$home/.copilot", "$home/.copilot/mcp-config.json", "mcpServers", .Plain),
-        agent("vscode", "", "$code/mcp.json", "servers", .Typed),
-        agent("windsurf", "$home/.codeium/windsurf", "$home/.codeium/windsurf/mcp_config.json", "mcpServers", .Plain),
-        agent("zed", "$home/.config/zed", "$home/.config/zed/settings.json", "context_servers", .Plain),
-        agent("opencode", "$config/opencode", jsonc_or_json("$config/opencode/opencode"), "mcp", .Local),
-        agent("kilo", "$config/kilo", jsonc_or_json("$config/kilo/kilo"), "mcp", .Local),
-        agent("kiro", "$home/.kiro", "$home/.kiro/settings/mcp.json", "mcpServers", .Typed),
-        agent("cline", "$home/.cline", "$home/.cline/data/settings/cline_mcp_settings.json", "mcpServers", .Nested),
-        agent("qwen", "$home/.qwen", "$home/.qwen/settings.json", "mcpServers", .Typed),
-        agent("grok", "$home/.grok", "$home/.grok/config.toml", "mcp_servers", .Toml),
-        agent("pi", "$home/.pi", "$home/.pi/agent/mcp.json", "mcpServers", .Plain),
-        agent("reasonix", "$config/reasonix", "$home/.reasonix/config.json", "mcpServers", .Plain),
-        agent("commandcode", "$home/.commandcode", "$home/.commandcode/mcp.json", "mcpServers", .Plain),
-        agent("zcode", "$home/.zcode", "$home/.zcode/cli/config.json", "mcp", .Typed),
+        agent("claude", AgentSpec { folder: "$home/.claude", file: "$home/.claude.json", key: "mcpServers", shape: .Typed }),
+        agent("codex", AgentSpec { folder: "$home/.codex", file: "$home/.codex/config.toml", key: "mcp_servers", shape: .Toml }),
+        agent("cursor", AgentSpec { folder: "$home/.cursor", file: "$home/.cursor/mcp.json", key: "mcpServers", shape: .Typed }),
+        agent("gemini", AgentSpec { folder: "$home/.gemini", file: "$home/.gemini/settings.json", key: "mcpServers", shape: .Typed }),
+        agent("antigravity", AgentSpec { folder: "$home/.gemini/antigravity-cli", file: "$home/.gemini/config/mcp_config.json", key: "mcpServers", shape: .Typed }),
+        agent("copilot", AgentSpec { folder: "$home/.copilot", file: "$home/.copilot/mcp-config.json", key: "mcpServers", shape: .Plain }),
+        agent("vscode", AgentSpec { folder: "", file: "$code/mcp.json", key: "servers", shape: .Typed }),
+        agent("windsurf", AgentSpec { folder: "$home/.codeium/windsurf", file: "$home/.codeium/windsurf/mcp_config.json", key: "mcpServers", shape: .Plain }),
+        agent("zed", AgentSpec { folder: "$home/.config/zed", file: "$home/.config/zed/settings.json", key: "context_servers", shape: .Plain }),
+        agent("opencode", AgentSpec { folder: "$config/opencode", file: jsonc_or_json("$config/opencode/opencode"), key: "mcp", shape: .Local }),
+        agent("kilo", AgentSpec { folder: "$config/kilo", file: jsonc_or_json("$config/kilo/kilo"), key: "mcp", shape: .Local }),
+        agent("kiro", AgentSpec { folder: "$home/.kiro", file: "$home/.kiro/settings/mcp.json", key: "mcpServers", shape: .Typed }),
+        agent("cline", AgentSpec { folder: "$home/.cline", file: "$home/.cline/data/settings/cline_mcp_settings.json", key: "mcpServers", shape: .Nested }),
+        agent("qwen", AgentSpec { folder: "$home/.qwen", file: "$home/.qwen/settings.json", key: "mcpServers", shape: .Typed }),
+        agent("grok", AgentSpec { folder: "$home/.grok", file: "$home/.grok/config.toml", key: "mcp_servers", shape: .Toml }),
+        agent("pi", AgentSpec { folder: "$home/.pi", file: "$home/.pi/agent/mcp.json", key: "mcpServers", shape: .Plain }),
+        agent("reasonix", AgentSpec { folder: "$config/reasonix", file: "$home/.reasonix/config.json", key: "mcpServers", shape: .Plain }),
+        agent("commandcode", AgentSpec { folder: "$home/.commandcode", file: "$home/.commandcode/mcp.json", key: "mcpServers", shape: .Plain }),
+        agent("zcode", AgentSpec { folder: "$home/.zcode", file: "$home/.zcode/cli/config.json", key: "mcp", shape: .Typed }),
     ]
     for a in mut all {
         if a.id == "vscode" { a.program = "code" }
@@ -51,8 +51,15 @@ fn agents() -> Vec<Agent> needs { std.sys.Env, std.sys.Fs } fails { BadConfig } 
     all
 }
 
-fn agent(id: str, folder: str, file: str, key: str, shape: Shape) -> Agent {
-    Agent { id: id.clone(), folder: folder.clone(), program: "", file: file.clone(), path: [key.clone(), SERVER.clone()], shape }
+fn agent(id: str, spec: AgentSpec) -> Agent {
+    Agent { id: id.clone(), folder: spec.folder.clone(), program: "", file: spec.file.clone(), path: [spec.key.clone(), SERVER.clone()], shape: spec.shape }
+}
+
+priv struct AgentSpec {
+    folder: str
+    file: str
+    key: str
+    shape: Shape
 }
 
 fn jsonc_or_json(base: str) -> str needs { std.sys.Fs } {

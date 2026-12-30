@@ -28,8 +28,9 @@ priv fn g_qualified(files: Map<str, GraphFile>, src: str, module: str) -> str {
     let rust = src.ends_with(".rs")
     let py = src.ends_with(".py")
     let sql = src.ends_with(".sql")
+    let scss = src.ends_with(".scss") || src.ends_with(".sass")
     let bases: Vec<str> = []
-    let suffixes: Vec<str> = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js", "/index.jsx"]
+    let suffixes: Vec<str> = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", "/index.ts", "/index.tsx", "/index.js", "/index.jsx"]
     if rust {
         suffixes = [".rs", "/mod.rs"]
         let parts = module.split("::")
@@ -56,6 +57,7 @@ priv fn g_qualified(files: Map<str, GraphFile>, src: str, module: str) -> str {
     } else {
         if py { suffixes = [".py", "/__init__.py"] }
         if sql { suffixes = ["", ".sql"] }
+        if scss { suffixes = ["", ".scss", ".sass", "/_index.scss", "/index.scss"] }
         if py && module.starts_with(".") {
             let local = dir.clone()
             let i: u64 = 1
@@ -78,6 +80,16 @@ priv fn g_qualified(files: Map<str, GraphFile>, src: str, module: str) -> str {
             for suffix in suffixes {
                 let p = "$base$suffix"
                 if files.contains(p) { return p.clone() }
+            }
+            if scss {
+                let base_name = std.path.file_name(base) ?? ""
+                if !base_name.is_empty() && !base_name.starts_with("_") {
+                    let partial_base = std.path.join(g_parent(base), "_$base_name")
+                    for suffix in suffixes {
+                        let p = "$partial_base$suffix"
+                        if files.contains(p) { return p.clone() }
+                    }
+                }
             }
             if !rust || !base.contains("/") || module.starts_with("mod:") { break }
             base = g_parent(base)
@@ -145,12 +157,14 @@ priv fn g_follow(files: Map<str, GraphFile>, stems: Map<str, Vec<str>>, src: str
     }
     for entry in node.raw_imports {
         if !entry.starts_with("export:") { continue }
-        let alias = entry.clone().split("=")
-        if alias.len() < 2 { continue }
-        if alias[0] == "export:*" && !name.is_empty() && name != "*" {
-            g_follow(files, stems, target, "${alias[1]}#$name", mut visited, mut found)
-        } else if name == "*" || alias[0] == "export:*" || alias[0] == "export:$name" {
-            g_follow(files, stems, target, alias[1], mut visited, mut found)
+        let eq = entry.find("=") ?? entry.len()
+        if eq == entry.len() { continue }
+        let lhs = entry[0..eq]
+        let rhs = entry[eq + 1..entry.len()]
+        if lhs == "export:*" && !name.is_empty() && name != "*" {
+            g_follow(files, stems, target, "$rhs#$name", mut visited, mut found)
+        } else if name == "*" || lhs == "export:*" || lhs == "export:$name" {
+            g_follow(files, stems, target, rhs, mut visited, mut found)
         }
     }
 }

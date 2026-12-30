@@ -142,13 +142,11 @@ fn search_file_stem(file_path: str) -> str {
 }
 
 fn search_definition_tier(chunk: Chunk, names: Set<str>, patterns: [SearchDefinitionRegexes], boost_unit: f64) -> Option<f64> {
-    let matched = false
-    for i in 0..patterns.len() {
+    let matched = for i in 0..patterns.len() {
         if regex.is_match(patterns[i].general, chunk.content) || regex.is_match(patterns[i].sql, chunk.content) {
-            matched = true
-            break
+            break true
         }
-    }
+    } else { false }
     if !matched { return .None }
     let stem = search_file_stem(chunk.file_path)
     let multiplier: f64 = 1.0
@@ -170,7 +168,7 @@ fn search_boost_symbol(chunks: [Chunk], mut scores: [f64], eligible: [bool], que
 
     let patterns: Vec<SearchDefinitionRegexes> = []
     for name in names.items_view() {
-        if search_definition_regexes(name.clone()) is .Some(pair) { patterns.push(move pair) }
+        if search_definition_regexes(name) is .Some(pair) { patterns.push(move pair) }
     }
     let boost_unit = peak * 3.0
     for i in 0..scores.len() {
@@ -201,17 +199,15 @@ fn search_count_keyword_matches(keywords: [str], parts: [str]) -> u64 {
     if n == keywords.len() { return n }
     for kw in keywords {
         if exact.contains(kw) { continue }
-        let found = false
-        for part in parts {
+        let found = for part in parts {
             let kw_len = kw.len()
             let part_len = part.len()
             let shorter = if kw_len <= part_len { kw } else { part }
             let longer = if kw_len <= part_len { part } else { kw }
             if shorter.len() >= 3 && longer.starts_with(shorter) {
-                found = true
-                break
+                break true
             }
-        }
+        } else { false }
         if found { n += 1 }
     }
     n
@@ -266,7 +262,7 @@ fn search_boost_embedded(chunks: [Chunk], mut scores: [f64], eligible: [bool], q
 
     let patterns: Vec<SearchDefinitionRegexes> = []
     for name in names.items_view() {
-        if search_definition_regexes(name.clone()) is .Some(pair) { patterns.push(move pair) }
+        if search_definition_regexes(name) is .Some(pair) { patterns.push(move pair) }
     }
     let boost_unit = peak * 3.0 * 0.5
     for i in 0..scores.len() {
@@ -281,15 +277,13 @@ fn search_boost_embedded(chunks: [Chunk], mut scores: [f64], eligible: [bool], q
         if !eligible[i] || scores[i] != 0.0 { continue }
         let stem = search_file_stem(chunks[i].file_path)
         let stem_norm = stem.replace("_", "")
-        let matched = false
-        for sym in symbols_lower.items_view() {
+        let matched = for sym in symbols_lower.items_view() {
             if stem == sym || stem_norm == sym ||
                 (stem.len() >= 4 && sym.starts_with(stem)) ||
                 (stem_norm.len() >= 4 && sym.starts_with(stem_norm)) {
-                matched = true
-                break
+                break true
             }
-        }
+        } else { false }
         if !matched { continue }
         if search_definition_tier(chunks[i], names, patterns, boost_unit) is .Some(tier) {
             scores[i] = tier
@@ -382,13 +376,11 @@ fn search_graph_primary(chunks: [Chunk], scores: [f64], eligible: [bool], mappin
         let def_line: u64 = 0
         for idx in eligible_indices {
             if chunks[idx].is_test { continue }
-            let covered = false
-            for sym in node.symbols {
+            let covered = for sym in node.symbols {
                 if sym.line >= chunks[idx].start_line && sym.line <= chunks[idx].end_line {
-                    covered = true
-                    break
+                    break true
                 }
-            }
+            } else { false }
             if !covered { continue }
             let line = chunks[idx].start_line
             if !has_def || line < def_line || (line == def_line && idx < def_idx) {

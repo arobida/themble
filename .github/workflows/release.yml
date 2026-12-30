@@ -13,7 +13,7 @@ on:
       tag:
         description: Existing tag to build and upload to its GitHub release
         required: true
-        default: v0.20.0
+        default: v0.21.0
 
 permissions:
   contents: write

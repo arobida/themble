@@ -1,0 +1,305 @@
+namespace themble
+
+priv fn sfc_is_tag_end(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '>' || b == '/'
+}
+
+priv fn sfc_match_open_tag(s: Scanner, tag: str) -> bool {
+    if !s.starts_with_ci("<$tag") { return false }
+    let after = s.pos + 1 + tag.len()
+    if after >= s.src.len() { return false }
+    sfc_is_tag_end(s.src.byte(after))
+}
+
+priv fn sfc_skip_open_tag(mut s: Scanner) -> (bool, view str) {
+    let start = s.pos
+    let _ = s.advance_byte()
+    while !s.eof() {
+        let b = s.peek()
+        if b == .Some('"') || b == .Some('\'') {
+            let _ = s.skip_quoted(b ?? '"', QuoteOptions { doubled: false, backslash: true })
+            continue
+        }
+        if b == .Some('>') {
+            let self_closing = s.pos > start && s.src.byte(s.pos - 1) == '/'
+            let _ = s.advance_byte()
+            return (self_closing, s.src[start..s.pos])
+        }
+        let _ = s.advance_byte()
+    }
+    (false, s.src[start..s.pos])
+}
+
+priv fn sfc_find_close_tag(mut s: Scanner, tag: str, nested: bool) -> (u64, u64) {
+    let depth: i64 = 1
+    while !s.eof() {
+        if !nested {
+            if s.starts_with("//") { let _ = s.skip_line_comment(); continue }
+            if s.starts_with("/*") { let _ = s.skip_block_comment("/*", "*/", false); continue }
+            let b = s.peek()
+            if b == .Some('"') || b == .Some('\'') || b == .Some('`') {
+                let _ = s.skip_quoted(b ?? '"', QuoteOptions { doubled: false, backslash: true })
+                continue
+            }
+        } else {
+            if s.starts_with("<!--") {
+                let _ = s.skip_block_comment("<!--", "-->", false)
+                continue
+            }
+            if sfc_match_open_tag(s, tag) {
+                let (self_closing, _) = sfc_skip_open_tag(mut s)
+                if !self_closing { depth += 1 }
+                continue
+            }
+        }
+        if s.starts_with_ci("</$tag") {
+            let close_start = s.pos
+            let after = s.pos + 2 + tag.len()
+            let i = after
+            while i < s.src.len() && (s.src.byte(i) == ' ' || s.src.byte(i) == '\t' || s.src.byte(i) == '\r' || s.src.byte(i) == '\n') {
+                i += 1
+            }
+            if i < s.src.len() && s.src.byte(i) == '>' {
+                s.advance_n((i + 1) - s.pos)
+                depth -= 1
+                if depth == 0 { return (close_start, s.pos) }
+                continue
+            }
+        }
+        let _ = s.advance_byte()
+    }
+    (s.pos, s.pos)
+}
+
+priv fn sfc_tag_attr_eq(open_tag: view str, attr: str, expected: str) -> bool {
+    let lower = std.text.ascii_lower_str(open_tag.to_owned())
+    let needle = std.text.ascii_lower_str(attr)
+    if !lower.contains(needle) { return false }
+    let want_d = "$needle=\"${std.text.ascii_lower_str(expected)}\""
+    let want_s = "$needle='${std.text.ascii_lower_str(expected)}'"
+    lower.contains(want_d) || lower.contains(want_s)
+}
+
+priv fn sfc_extract_quoted_from(text: view str) -> Option<str> {
+    let p = Scanner.new(text.to_owned())
+    while !p.eof() {
+        let b = p.peek()
+        if b == .Some('"') || b == .Some('\'') {
+            let r = p.skip_quoted(b ?? '"', QuoteOptions { doubled: false, backslash: true })
+            if r.end >= r.start + 2 {
+                let spec = p.src[r.start + 1..r.end - 1].trim()
+                if !spec.is_empty() { return .Some(spec) }
+            }
+            return .None
+        }
+        let step = if p.src.byte(p.pos) < 128 { 1 } else { std.text.decode_char(p.src, p.pos).len }
+        if step == 0 { step = 1 }
+        p.advance_n(step)
+    }
+    .None
+}
+
+priv fn sfc_parse_script(body: str, line_base: u64, mut raw_imports: Vec<str>, mut symbols: Vec<NativeSymbol>) {
+    let s = Scanner.new(body)
+    let brace: i64 = 0
+    while !s.eof() {
+        s.skip_ws()
+        if s.eof() { break }
+        if s.starts_with("//") { let _ = s.skip_line_comment(); continue }
+        if s.starts_with("/*") { let _ = s.skip_block_comment("/*", "*/", false); continue }
+        let b = s.src.byte(s.pos)
+        if b == '"' || b == '\'' || b == '`' {
+            let _ = s.skip_quoted(b, QuoteOptions { doubled: false, backslash: true })
+            continue
+        }
+        if b == '{' { brace += 1; let _ = s.advance_byte(); continue }
+        if b == '}' { if brace > 0 { brace -= 1 }; let _ = s.advance_byte(); continue }
+        if brace > 0 {
+            let _ = s.advance_byte()
+            continue
+        }
+        let line_num = line_base + s.line - 1
+        let w = s.read_word()
+        if w.end == w.start {
+            let step = if b < 128 { 1 } else { std.text.decode_char(body, s.pos).len }
+            if step == 0 { step = 1 }
+            s.advance_n(step)
+            continue
+        }
+        let kw = s.slice(w).to_owned()
+        if kw == "import" {
+            let line_end = s.pos
+            while line_end < body.len() && body.byte(line_end) != '\n' && body.byte(line_end) != ';' {
+                line_end += 1
+            }
+            let stmt = body[s.pos..line_end]
+            let from_idx: Option<u64> = try stmt.find("from ")
+            let target = if from_idx is .Some(fi) { stmt[fi + 5..stmt.len()] } else { stmt }
+            if sfc_extract_quoted_from(target) is .Some(spec) {
+                if !raw_imports.contains(spec) { raw_imports.push(spec) }
+            }
+            s.advance_n(line_end - s.pos)
+            continue
+        }
+        let exported = false
+        let active = kw.clone()
+        while active == "export" || active == "default" || active == "async" || active == "declare" {
+            if active == "export" { exported = true }
+            s.skip_ws()
+            let nw = s.read_word()
+            if nw.end == nw.start { active = ""; break }
+            active = s.slice(nw).to_owned()
+        }
+        if exported && active.is_empty() {
+            continue
+        }
+        if active == "function" || active == "class" || active == "interface" || active == "type" || active == "enum" {
+            s.skip_ws()
+            let nw = s.read_word()
+            if nw.end > nw.start {
+                let kind = if active == "type" { "type_alias" } else { active }
+                symbols.push(NativeSymbol { name: s.slice(nw).to_owned(), kind: kind, line: line_num, show_in_tree: true })
+            }
+            continue
+        }
+        if active == "const" || active == "let" || active == "var" {
+            s.skip_ws()
+            let nw = s.read_word()
+            if nw.end > nw.start {
+                let name = s.slice(nw).to_owned()
+                let rest_end = s.pos
+                while rest_end < body.len() && body.byte(rest_end) != '\n' && body.byte(rest_end) != ';' {
+                    rest_end += 1
+                }
+                let rest = body[s.pos..rest_end]
+                let show = exported || rest.contains("=>") || rest.contains("defineProps") || rest.contains("defineEmits") || rest.contains("$$props") || rest.contains("$$state") || rest.contains("$$derived")
+                symbols.push(NativeSymbol { name: name, kind: "const", line: line_num, show_in_tree: show })
+            }
+            continue
+        }
+        if kw == "export" {
+            let line_end = s.pos
+            while line_end < body.len() && body.byte(line_end) != '\n' && body.byte(line_end) != ';' {
+                line_end += 1
+            }
+            let stmt = body[s.pos..line_end]
+            let from_idx: Option<u64> = try stmt.find("from ")
+            if from_idx is .Some(fi) {
+                if sfc_extract_quoted_from(stmt[fi + 5..stmt.len()]) is .Some(spec) {
+                    if !raw_imports.contains(spec) { raw_imports.push(spec) }
+                }
+            }
+        }
+    }
+}
+
+priv fn sfc_emit_section(
+    source: str,
+    decl_start: u64,
+    end: u64,
+    mut docs: DocCollector,
+    move symbols: Vec<NativeSymbol>,
+    mut items: Vec<NativeItem>,
+) {
+    let clamped_end = if end > source.len() { source.len() } else { end }
+    if decl_start >= clamped_end { return }
+    let attached = docs.take_before(source, decl_start, clamped_end)
+    let start = decl_start
+    if !attached.is_empty() && attached[0].start < start { start = attached[0].start }
+    items.push(NativeItem {
+        start: start,
+        declaration: decl_start,
+        end: clamped_end,
+        docs: move attached,
+        symbols: move symbols,
+        scope: .None,
+        is_test: false,
+    })
+}
+
+/// Pure-Blood structural parser for Vue (`.vue`) and Svelte (`.svelte`) Single-File Components.
+pub fn sfc_parse(path: str, lang: str, source: str) -> NativeParse {
+    let _ = lang
+    let s = Scanner.new(source)
+    let docs = DocCollector.new()
+    let items: Vec<NativeItem> = []
+    let raw_imports: Vec<str> = []
+
+    while !s.eof() {
+        s.skip_ws()
+        if s.eof() { break }
+        if s.starts_with("<!--") {
+            docs.push_comment(source, s.skip_block_comment("<!--", "-->", false))
+            continue
+        }
+        let decl_start = s.pos
+        if sfc_match_open_tag(s, "script") {
+            let (self_closing, _) = sfc_skip_open_tag(mut s)
+            let body_start = s.pos
+            let body_line = s.line
+            let (body_end, end) = if self_closing { (body_start, s.pos) } else { sfc_find_close_tag(mut s, "script", false) }
+            let symbols: Vec<NativeSymbol> = []
+            if body_end > body_start {
+                sfc_parse_script(source[body_start..body_end].clone(), body_line, mut raw_imports, mut symbols)
+            }
+            sfc_emit_section(source, decl_start, end, mut docs, move symbols, mut items)
+            continue
+        }
+        if sfc_match_open_tag(s, "style") {
+            let (self_closing, open_tag) = sfc_skip_open_tag(mut s)
+            let body_start = s.pos
+            let body_line = s.line
+            let is_sass = sfc_tag_attr_eq(open_tag, "lang", "sass")
+            let (body_end, end) = if self_closing { (body_start, s.pos) } else { sfc_find_close_tag(mut s, "style", false) }
+            let symbols: Vec<NativeSymbol> = []
+            if body_end > body_start {
+                let style_path = if is_sass { "style.sass" } else { "style.scss" }
+                let parsed_style = scss_parse(style_path, source[body_start..body_end].clone())
+                for imp in parsed_style.raw_imports {
+                    if !raw_imports.contains(imp) { raw_imports.push(imp.clone()) }
+                }
+                for it in parsed_style.items {
+                    for sym in it.symbols {
+                        symbols.push(NativeSymbol {
+                            name: sym.name.clone(),
+                            kind: sym.kind.clone(),
+                            line: body_line + sym.line - 1,
+                            show_in_tree: sym.show_in_tree,
+                        })
+                    }
+                }
+            }
+            sfc_emit_section(source, decl_start, end, mut docs, move symbols, mut items)
+            continue
+        }
+        if sfc_match_open_tag(s, "template") {
+            let (self_closing, _) = sfc_skip_open_tag(mut s)
+            let end = if self_closing { s.pos } else {
+                let (_, close_end) = sfc_find_close_tag(mut s, "template", true)
+                close_end
+            }
+            let _ = path
+            sfc_emit_section(source, decl_start, end, mut docs, [], mut items)
+            continue
+        }
+        // Top-level markup outside <script>/<template>/<style> (common in .svelte files).
+        let markup_end = s.pos
+        while !s.eof() {
+            if s.starts_with("<!--") {
+                let _ = s.skip_block_comment("<!--", "-->", false)
+                markup_end = s.pos
+                continue
+            }
+            if sfc_match_open_tag(s, "script") || sfc_match_open_tag(s, "style") || sfc_match_open_tag(s, "template") {
+                break
+            }
+            let _ = s.advance_byte()
+            markup_end = s.pos
+        }
+        if markup_end > decl_start && !chunking_is_blank(source[decl_start..markup_end]) {
+            sfc_emit_section(source, decl_start, markup_end, mut docs, [], mut items)
+        }
+    }
+
+    NativeParse { items: move items, raw_imports: move raw_imports, package_name: .None }
+}

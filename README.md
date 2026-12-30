@@ -43,7 +43,7 @@ themble install-skill --force  # replace an existing skill
 
 ```bash
 curl -fsSL https://github.com/arobida/themble/releases/latest/download/install.sh -o install.sh
-sh install.sh --bin-dir ~/.local/bin --version 0.20.0
+sh install.sh --bin-dir ~/.local/bin --version 0.21.0
 ```
 
 On first run, the default embedding model `minishlab/blink-code-16M-int8` and sparse model `minishlab/shimmer` are downloaded from HuggingFace via `curl`.
@@ -64,7 +64,7 @@ To use themble as a Blood library, add it to your `package.blood`, then run `blo
 
 ```blood
     deps: [
-        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.20.0" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.21.0" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.4.0" }, allow_ffi: true }
     ]
     grants: [
@@ -374,7 +374,7 @@ Measured on real projects:
 
 ## Supported languages
 
-**27 languages (28 grammar IDs) with tree-sitter grammar support (themble-grammars v0.4.0), plus native pure-Blood SQL and Blood support:**
+**27 languages (28 grammar IDs) with tree-sitter grammar support (themble-grammars v0.4.0), plus 5 native pure-Blood parsers (SQL, Blood, SCSS/Sass, Vue, Svelte) — 100% structural coverage across all 31 languages in `walker.blood`:**
 
 | Language | Search | AST chunking | Dependency graph | AST symbol extraction |
 | --- | --- | --- | --- | --- |
@@ -402,12 +402,14 @@ Measured on real projects:
 | Markdown | ✓ | ✓ | — | ✓ |
 | SQL | ✓ | ✓ (native) | ✓ (includes) | ✓ (DDL/CTE) |
 | Blood | ✓ | ✓ (native) | ✓ (`use`) | ✓ |
+| SCSS / Sass | ✓ | ✓ (native) | ✓ (`@use`/`@forward`/`@import`) | ✓ |
+| Vue / Svelte | ✓ | ✓ (native) | ✓ (script/style) | ✓ |
 | Markdown inline | ✓ | line-based | — | — |
 | Other | ✓ | line-based | — | — |
 
 **Walker recognizes 43+ file extensions** including `.rs`, `.py`, `.js`, `.ts`, `.tsx`, `.go`, `.java`, `.c`, `.cpp`, `.h`, `.kt`, `.rb`, `.php`, `.swift`, `.cs`, `.sh`, `.bash`, `.html`, `.css`, `.json`, `.yaml`, `.yml`, `.toml`, `.lua`, `.md`, `.zig`, `.ex`, `.exs`, `.dart`, `.hs`, `.scala`, `.sql`, and others.
 
-**Note:** AST structural chunking and symbol rules cover the 20 code languages plus HTML, CSS, JSON, TOML, YAML, and Markdown. SQL and Blood use a zero-FFI pure-Blood parser layer (`scanner.blood`, `native_parse.blood`, `sql_parse.blood`, `blood_parse.blood`) covering SQL DDL, `WITH` CTEs, leading doc comments, and include directives (`\i`, `\ir`, `\include`, `\include_relative`, `\.`, `SOURCE`), plus Blood declarations, attributes, `///` docs, `test` blocks, and `use` imports. HTML resource references, CSS `@import` rules, and SQL includes feed dependency graphs. Config, document, SQL, and Blood symbols also appear in `tree --symbols`.
+**Note:** AST structural chunking and symbol rules cover the 20 code languages plus HTML, CSS, JSON, TOML, YAML, and Markdown. SQL, Blood, SCSS/Sass, and Vue/Svelte use a zero-FFI pure-Blood parser layer (`scanner.blood`, `native_parse.blood`, `sql_parse.blood`, `blood_parse.blood`, `scss_parse.blood`, `sfc_parse.blood`) so every language recognized by `walker.blood` has structural chunking and symbol extraction. HTML resource references, CSS `@import`, SCSS `@use`/`@forward`/`@import` (with `_partial` resolution), SQL includes, Blood `use`, and Vue/Svelte script/style imports feed dependency graphs. Config, document, SQL, Blood, SCSS/Sass, and Vue/Svelte symbols also appear in `tree --symbols`.
 
 ## License
 

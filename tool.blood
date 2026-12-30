@@ -56,7 +56,7 @@ pub fn tool_search(mut c: Checkouts, a: ToolSearch) -> str needs { std.sys.Stdio
 
 pub fn tool_related(mut c: Checkouts, repo: str, file: str, line: u64, top_k: u64) -> str needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, themble_grammars.TreeSitter } fails { ToolError } {
     let root = c.local(repo)?
-    let .Some(idx) = build_index(root, true, false) else { fail not_indexed(repo) }
+    let .Some(idx) = build_index(root, IndexOptions { dense: true, sparse: false }) else { fail not_indexed(repo) }
     let .Some(results) = search_related(idx, search_cli_norm_file(root, file), line, top_k) else {
         fail ToolError { reason: "no chunk found at $file:$line; use a file_path and line from a search result" }
     }

@@ -28,7 +28,7 @@ pub struct NativeParse {
 
 pub fn native_supports(path: str, lang: str) -> bool {
     let _ = path
-    lang == "sql" || lang == "blood"
+    lang == "sql" || lang == "blood" || lang == "scss" || lang == "vue" || lang == "svelte"
 }
 
 /// True when a file has either a Tree-sitter grammar or a native pure-Blood parser.
@@ -37,10 +37,11 @@ pub fn has_structural_parser(path: str, lang: str) -> bool needs { themble_gramm
 }
 
 pub fn native_parse(path: str, lang: str, source: str) -> Option<NativeParse> {
-    let _ = path
     match lang {
         "sql" => .Some(sql_parse(source)),
         "blood" => .Some(blood_parse(source)),
+        "scss" => .Some(scss_parse(path, source)),
+        "vue" | "svelte" => .Some(sfc_parse(path, lang, source)),
         _ => .None,
     }
 }
