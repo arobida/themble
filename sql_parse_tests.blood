@@ -1,0 +1,175 @@
+namespace themble
+
+priv fn sql_test_joined(chunks: Vec<Chunk>) -> str {
+    let text: str = ""
+    for c in chunks { text.push(c.content) }
+    text
+}
+
+priv fn sql_test_has_chunk_sym(chunks: Vec<Chunk>, name: str) -> bool {
+    for c in chunks {
+        for s in c.symbols {
+            if s.name == .Some(name.clone()) { return true }
+        }
+    }
+    false
+}
+
+priv fn sql_test_has_graph_sym(f: GraphFile, kind: str, name: str) -> bool {
+    for s in f.symbols {
+        if s.kind == kind && s.name == name { return true }
+    }
+    false
+}
+
+test "scanner handles UTF-8 words, nested comments, quotes, and dollar tags" {
+    let s = Scanner.new("café /* outer /* inner */ still */ 'it''s \\'ok\\'' $$tag$$body;$$tag$$")
+    let w = s.read_word()
+    assert s.slice(w) == "café"
+    s.skip_ws()
+    let c = s.skip_block_comment("/*", "*/", true)
+    assert s.slice(c) == "/* outer /* inner */ still */"
+    s.skip_ws()
+    let q = s.skip_quoted('\'', QuoteOptions { doubled: true, backslash: true })
+    assert s.slice(q) == "'it''s \\'ok\\''"
+    s.skip_ws()
+    let tag = s.skip_delimited_tag(5, "$$tag$$")
+    assert s.slice(tag) == "$$tag$$body;$$tag$$"
+    assert scanner_ascii_eq_ci("Create", "CREATE")
+    assert !scanner_ascii_eq_ci("Create", "CREATES")
+}
+
+test "doc collector resets on blank lines and ignores license headers" {
+    let src = "-- Copyright 2026\nCREATE TABLE a (id INT);\n\n-- orphan doc\n\n-- table doc\nCREATE TABLE b (id INT);\n"
+    let parsed = sql_parse(src)
+    assert parsed.items.len() == 2
+    assert parsed.items[0].docs.len() == 0
+    assert parsed.items[1].docs.len() == 1
+    let d = parsed.items[1].docs[0]
+    assert src[d.start..d.end] == "-- table doc"
+}
+
+test "sql parser handles ANSI and Postgres DDL and preserves bytes" {
+    provide { themble_grammars.TreeSitter } {
+        let pad = std.text.repeat("x", DESIRED_CHUNK_LENGTH_CHARS)
+        let src = "-- Users table\nCREATE TABLE users (id INT PRIMARY KEY, note TEXT DEFAULT '${pad}');\nCREATE OR REPLACE VIEW active_users AS SELECT * FROM users;\nCREATE MATERIALIZED VIEW mv_users AS SELECT id FROM users;\nCREATE INDEX idx_users_id ON users (id);\nCREATE INDEX ON users (note);\nCREATE TYPE user_role AS ENUM ('admin', 'user');\nCREATE SCHEMA IF NOT EXISTS app;\nCREATE POLICY users_read ON users FOR SELECT USING (true);\nCREATE SEQUENCE user_seq;\nCREATE EXTENSION IF NOT EXISTS pgcrypto;\n"
+        let chunks = chunk_source(src, "schema.sql", .Some("sql"))
+        assert chunks.len() >= 2
+        assert sql_test_joined(chunks) == src
+        for sym in ["users", "active_users", "mv_users", "idx_users_id", "user_role", "app", "users_read", "user_seq", "pgcrypto"] {
+            assert sql_test_has_chunk_sym(chunks, sym)
+        }
+        assert !sql_test_has_chunk_sym(chunks, "ON")
+    }
+}
+
+test "sql parser handles Postgres dollar quotes, BEGIN ATOMIC, and parameters" {
+    let src = "CREATE OR REPLACE FUNCTION add_one(x INT) RETURNS INT AS $$$$\nBEGIN\n  IF x > 0 THEN\n    RETURN x + $$1;\n  END IF;\n  RETURN 0;\nEND;\n$$$$ LANGUAGE plpgsql;\nCREATE FUNCTION tagged() RETURNS TEXT AS $$tag$$SELECT 'a;b';$$tag$$ LANGUAGE sql;\nCREATE FUNCTION atomic_fn(a INT) RETURNS INT BEGIN ATOMIC SELECT a + 1; END;\n"
+    let parsed = sql_parse(src)
+    assert parsed.items.len() == 3
+    let f = native_to_graph(move parsed)
+    assert sql_test_has_graph_sym(f, "function", "add_one")
+    assert sql_test_has_graph_sym(f, "function", "tagged")
+    assert sql_test_has_graph_sym(f, "function", "atomic_fn")
+}
+
+test "sql parser handles SQLite triggers, CASE, and standalone transactions" {
+    let src = "CREATE TRIGGER tr_audit AFTER INSERT ON users\nBEGIN\n  INSERT INTO logs(msg) VALUES (CASE WHEN NEW.id > 0 THEN 'pos' ELSE 'neg' END);\n  UPDATE stats SET n = n + 1;\nEND;\nBEGIN;\nINSERT INTO users VALUES (1);\nCOMMIT;\n"
+    let parsed = sql_parse(src)
+    assert parsed.items.len() == 4
+    let f = native_to_graph(move parsed)
+    assert sql_test_has_graph_sym(f, "trigger", "tr_audit")
+}
+
+test "sql parser handles MySQL delimiters, backticks, hash comments, and T-SQL GO" {
+    let mysql = "# MySQL proc\nDELIMITER //\nCREATE PROCEDURE `sync_users`()\nBEGIN\n  SELECT 1;\nEND //\nDELIMITER ;\n"
+    let mp = sql_parse(mysql)
+    assert mp.items.len() == 1
+    let mf = native_to_graph(move mp)
+    assert sql_test_has_graph_sym(mf, "procedure", "sync_users")
+
+    let tsql = "CREATE TABLE [dbo].[Users] (id INT)\nGO\nBEGIN TRY\n  SELECT 1\nEND TRY\nBEGIN CATCH\n  SELECT 2\nEND CATCH\nGO 1\n"
+    let tp = sql_parse(tsql)
+    assert tp.items.len() == 2
+    let tf = native_to_graph(move tp)
+    assert sql_test_has_graph_sym(tf, "table", "dbo.Users")
+}
+
+test "sql parser handles CTEs and malformed unclosed input safely" {
+    let cte = "WITH RECURSIVE tree(id) AS (\n  SELECT 1\n), recent AS MATERIALIZED (\n  SELECT id FROM tree\n)\nSELECT * FROM recent;\n"
+    let cp = sql_parse(cte)
+    assert cp.items.len() == 1
+    let cf = native_to_graph(move cp)
+    assert sql_test_has_graph_sym(cf, "cte", "tree")
+    assert sql_test_has_graph_sym(cf, "cte", "recent")
+
+    provide { themble_grammars.TreeSitter } {
+        let broken = "CREATE TABLE unclosed (a INT, b TEXT DEFAULT 'never ends\n"
+        let chunks = chunk_source(broken, "broken.sql", .Some("sql"))
+        assert chunks.len() == 1
+        assert sql_test_joined(chunks) == broken
+    }
+}
+
+test "sql doc comments and index_pack round trip with UTF-8" {
+    provide { themble_grammars.TreeSitter } {
+        let src = "-- café\nCREATE TABLE cafés (id INT);\n"
+        let chunks = chunk_source(src, "utf8.sql", .Some("sql"))
+        assert chunks.len() == 1
+        assert chunks[0].symbols.len() == 1
+        assert chunks[0].symbols[0].name == .Some("cafés")
+        assert chunks[0].symbols[0].docs.len() == 1
+        let d = chunks[0].symbols[0].docs[0]
+        assert src[d.start..d.end] == "-- café"
+        let packed = index_pack(chunks)
+        let .Some(unpacked) = index_unpack(packed, src, "utf8.sql", .Some("sql")) else {
+            assert false
+            return
+        }
+        assert unpacked.len() == 1
+        assert unpacked[0].symbols[0].name == .Some("cafés")
+        assert unpacked[0].symbols[0].docs.len() == 1
+    }
+}
+
+test "sql includes populate dependency graph and impact" {
+    provide { themble_grammars.TreeSitter } {
+        let files: Map<str, GraphFile> = Map.new()
+        let .Some(base) = graph_extract("db/base.sql", "sql", "CREATE TABLE base_tbl (id INT);\n") else { assert false; return }
+        let .Some(helpers) = graph_extract("db/helpers.sql", "sql", "\\i ./base.sql\nCREATE VIEW helper_v AS SELECT * FROM base_tbl;\n") else { assert false; return }
+        let .Some(main_sql) = graph_extract("db/main.sql", "sql", "\\ir helpers\nSOURCE seed.sql;\n") else { assert false; return }
+        let .Some(seed) = graph_extract("db/seed.sql", "sql", "INSERT INTO base_tbl VALUES (1);\n") else { assert false; return }
+        assert helpers.raw_imports.contains("./base.sql")
+        assert main_sql.raw_imports.contains("helpers")
+        assert main_sql.raw_imports.contains("seed.sql")
+        files.insert("db/base.sql", move base)
+        files.insert("db/helpers.sql", move helpers)
+        files.insert("db/main.sql", move main_sql)
+        files.insert("db/seed.sql", move seed)
+        let g = graph_resolve(move files)
+        let impacted = graph_impact(g, "db/base.sql")
+        assert impacted.contains("db/helpers.sql")
+        assert impacted.contains("db/main.sql")
+    }
+}
+
+test "tree_symbols, has_structural_parser, and text_signature support SQL" {
+    provide { themble_grammars.TreeSitter } {
+        assert has_structural_parser("schema.sql", "sql")
+        let sql = "CREATE TABLE a (id INT);\nCREATE TABLE b (id INT);\nCREATE TABLE c (id INT);\nCREATE TABLE d (id INT);\nCREATE TABLE e (id INT);\nCREATE TABLE f (id INT);\nCREATE TABLE g (id INT);\n"
+        let out = std.bytes.Bytes.new()
+        tree_symbols(sql, "schema.sql", mut out)
+        assert (out.to_str() ?? "") == "  (a, b, c, d, e, f, +1)"
+    }
+    let chunk = Chunk {
+        symbols: [],
+        content: "-- table comment\nCREATE TABLE users (id INT);",
+        file_path: "schema.sql",
+        start_line: 1,
+        end_line: 2,
+        language: .Some("sql"),
+        scope: .None,
+        is_test: false,
+    }
+    assert text_signature(chunk) == "CREATE TABLE users (id INT);"
+}

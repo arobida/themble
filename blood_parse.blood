@@ -1,0 +1,403 @@
+namespace themble
+
+priv fn blood_is_modifier(word: view str) -> bool {
+    word == "pub" || word == "priv" || word == "extern" || word == "async" || word == "unsafe" || word == "linear" || word == "default"
+}
+
+priv fn blood_is_top_keyword(word: view str) -> bool {
+    blood_is_modifier(word)
+        || word == "fn" || word == "struct" || word == "enum" || word == "trait"
+        || word == "service" || word == "effect" || word == "layer" || word == "impl"
+        || word == "const" || word == "static" || word == "type"
+        || word == "test" || word == "bench" || word == "namespace" || word == "use"
+}
+
+priv fn blood_is_value_decl(word: view str) -> bool {
+    word == "const" || word == "static" || word == "type"
+}
+
+priv fn blood_skip_string_or_comment(mut s: Scanner) -> bool {
+    if s.starts_with("//") {
+        let _ = s.skip_line_comment()
+        return true
+    }
+    let b = s.peek()
+    if b == .Some('"') {
+        let _ = s.skip_quoted('"', QuoteOptions { doubled: false, backslash: true })
+        return true
+    }
+    if b == .Some('r') {
+        if s.skip_raw_hash_string('r').is_some() { return true }
+    }
+    if b == .Some('\'') {
+        let _ = s.skip_quoted('\'', QuoteOptions { doubled: false, backslash: true })
+        return true
+    }
+    false
+}
+
+priv fn blood_skip_ws_and_comments(mut s: Scanner) {
+    while !s.eof() {
+        s.skip_ws()
+        if s.starts_with("//") {
+            let _ = s.skip_line_comment()
+            continue
+        }
+        break
+    }
+}
+
+priv fn blood_skip_angles(mut s: Scanner) {
+    if s.peek() != .Some('<') { return }
+    let depth: i64 = 0
+    while !s.eof() {
+        if blood_skip_string_or_comment(mut s) { continue }
+        let b = s.advance_byte()
+        if b == '<' { depth += 1 }
+        else if b == '>' {
+            depth -= 1
+            if depth == 0 { return }
+        }
+    }
+}
+
+priv fn blood_skip_parens(mut s: Scanner) {
+    if s.peek() != .Some('(') { return }
+    let depth: i64 = 0
+    while !s.eof() {
+        if blood_skip_string_or_comment(mut s) { continue }
+        let b = s.advance_byte()
+        if b == '(' { depth += 1 }
+        else if b == ')' {
+            depth -= 1
+            if depth == 0 { return }
+        }
+    }
+}
+
+priv fn blood_read_dotted_name(mut s: Scanner) -> str {
+    let start = s.pos
+    let first = s.read_word()
+    if first.end == first.start { return "" }
+    while !s.eof() && s.peek() == .Some('.') {
+        let dot = s.pos
+        let next = s.peek_word_at(dot + 1)
+        if next.end == next.start { break }
+        s.pos = next.end
+    }
+    s.src[start..s.pos].clone()
+}
+
+priv fn blood_consume_attribute(mut s: Scanner) {
+    let _ = s.advance_byte()
+    let _ = blood_read_dotted_name(mut s)
+    if s.peek() == .Some('(') {
+        blood_skip_parens(mut s)
+    }
+}
+
+priv fn blood_peek_starts_top_item(s: Scanner) -> bool {
+    let i = s.pos
+    while i < s.src.len() {
+        let b = s.src.byte(i)
+        if b == ' ' || b == '\t' || b == '\r' || b == '\n' {
+            i += 1
+            continue
+        }
+        if b == '/' && i + 1 < s.src.len() && s.src.byte(i + 1) == '/' {
+            while i < s.src.len() && s.src.byte(i) != '\n' { i += 1 }
+            continue
+        }
+        if b == '@' { return true }
+        let w = s.peek_word_at(i)
+        if w.end > w.start {
+            return blood_is_top_keyword(s.slice(w))
+        }
+        return false
+    }
+    true
+}
+
+priv fn blood_consume_line_rest(mut s: Scanner) -> u64 {
+    while !s.eof() && s.src.byte(s.pos) != '\n' {
+        if blood_skip_string_or_comment(mut s) { continue }
+        let _ = s.advance_byte()
+    }
+    let end = s.pos
+    if end > 0 && s.src.byte(end - 1) == '\r' { end -= 1 }
+    end
+}
+
+priv fn blood_scan_value_item(mut s: Scanner) -> u64 {
+    let brace: i64 = 0
+    let paren: i64 = 0
+    let bracket: i64 = 0
+    while !s.eof() {
+        if blood_skip_string_or_comment(mut s) { continue }
+        let b = s.src.byte(s.pos)
+        if b == '\n' && brace == 0 && paren == 0 && bracket == 0 {
+            break
+        }
+        let _ = s.advance_byte()
+        if b == '{' { brace += 1 }
+        else if b == '}' && brace > 0 { brace -= 1 }
+        else if b == '(' { paren += 1 }
+        else if b == ')' && paren > 0 { paren -= 1 }
+        else if b == '[' { bracket += 1 }
+        else if b == ']' && bracket > 0 { bracket -= 1 }
+    }
+    let end = s.pos
+    if end > 0 && s.src.byte(end - 1) == '\r' { end -= 1 }
+    end
+}
+
+priv fn blood_scan_brace_item(mut s: Scanner) -> u64 {
+    let brace: i64 = 0
+    let paren: i64 = 0
+    let bracket: i64 = 0
+    let saw_brace = false
+    while !s.eof() {
+        if blood_skip_string_or_comment(mut s) { continue }
+        let b = s.src.byte(s.pos)
+        if b == '\n' && !saw_brace && paren == 0 && bracket == 0 {
+            let line_end = s.pos
+            if line_end > 0 && s.src.byte(line_end - 1) == '\r' { line_end -= 1 }
+            let _ = s.advance_byte()
+            if blood_peek_starts_top_item(s) {
+                return line_end
+            }
+            continue
+        }
+        let _ = s.advance_byte()
+        if b == '{' {
+            saw_brace = true
+            brace += 1
+        } else if b == '}' {
+            if brace > 0 { brace -= 1 }
+            if saw_brace && brace == 0 {
+                return s.pos
+            }
+        } else if b == '(' {
+            paren += 1
+        } else if b == ')' && paren > 0 {
+            paren -= 1
+        } else if b == '[' {
+            bracket += 1
+        } else if b == ']' && bracket > 0 {
+            bracket -= 1
+        }
+    }
+    s.pos
+}
+
+priv fn blood_read_impl_name(mut s: Scanner) -> str {
+    blood_skip_ws_and_comments(mut s)
+    if s.peek() == .Some('<') {
+        blood_skip_angles(mut s)
+        blood_skip_ws_and_comments(mut s)
+    }
+    let first = blood_read_dotted_name(mut s)
+    blood_skip_ws_and_comments(mut s)
+    if s.peek() == .Some('<') {
+        blood_skip_angles(mut s)
+        blood_skip_ws_and_comments(mut s)
+    }
+    let w = s.peek_word_at(s.pos)
+    if w.end > w.start && s.slice(w) == "for" {
+        s.pos = w.end
+        blood_skip_ws_and_comments(mut s)
+        let target = blood_read_dotted_name(mut s)
+        if !target.is_empty() { return target }
+    }
+    first
+}
+
+priv fn blood_emit_item(
+    source: str,
+    mut attr_start: Option<u64>,
+    decl_start: u64,
+    end: u64,
+    mut docs: DocCollector,
+    move symbols: Vec<NativeSymbol>,
+    is_test: bool,
+    mut items: Vec<NativeItem>,
+) {
+    let clamped_end = if end > source.len() { source.len() } else { end }
+    if decl_start >= clamped_end {
+        attr_start = .None
+        return
+    }
+    let attached = docs.take_before(source, decl_start, clamped_end)
+    let start = decl_start
+    if attr_start is .Some(a) {
+        if a < start { start = a }
+    }
+    if !attached.is_empty() && attached[0].start < start {
+        start = attached[0].start
+    }
+    attr_start = .None
+    items.push(NativeItem {
+        start: start,
+        declaration: decl_start,
+        end: clamped_end,
+        docs: move attached,
+        symbols: move symbols,
+        scope: .None,
+        is_test: is_test,
+    })
+}
+
+/// Pure-Blood structural parser for `.blood` source and manifest files.
+pub fn blood_parse(source: str) -> NativeParse {
+    let s = Scanner.new(source)
+    let docs = DocCollector.new()
+    let items: Vec<NativeItem> = []
+    let raw_imports: Vec<str> = []
+    let package_name: Option<str> = .None
+    let attr_start: Option<u64> = .None
+    let last_attr_end: u64 = 0
+
+    while !s.eof() {
+        s.skip_ws()
+        if s.eof() { break }
+
+        if attr_start.is_some() && s.pos > last_attr_end {
+            let gap: view str = source[last_attr_end..s.pos]
+            if chunking_newlines(gap) > 1 {
+                attr_start = .None
+            }
+        }
+
+        if s.starts_with("//") {
+            let r = s.skip_line_comment()
+            if attr_start.is_none() {
+                docs.push_comment(source, r)
+            }
+            continue
+        }
+
+        if s.peek() == .Some('@') {
+            docs.observe_gap(source, s.pos)
+            if attr_start.is_none() {
+                attr_start = .Some(s.pos)
+            }
+            blood_consume_attribute(mut s)
+            last_attr_end = s.pos
+            docs.last_end = s.pos
+            continue
+        }
+
+        let decl_start = s.pos
+        let decl_line = s.line
+        let w = s.read_word()
+        if w.end == w.start {
+            if blood_skip_string_or_comment(mut s) { continue }
+            let b = s.src.byte(s.pos)
+            let step = if b < 128 { 1 } else { std.text.decode_char(source, s.pos).len }
+            if step == 0 { step = 1 }
+            s.advance_n(step)
+            attr_start = .None
+            continue
+        }
+
+        let kw = s.slice(w).to_owned()
+
+        // Manifest files: Package { ... } / Workspace { ... }
+        if kw == "Package" || kw == "Workspace" {
+            let end = blood_scan_brace_item(mut s)
+            blood_emit_item(source, mut attr_start, decl_start, end, mut docs, [], false, mut items)
+            continue
+        }
+
+        if kw == "namespace" {
+            blood_skip_ws_and_comments(mut s)
+            let ns = blood_read_dotted_name(mut s)
+            if !ns.is_empty() && package_name.is_none() {
+                package_name = .Some(ns)
+            }
+            let end = blood_consume_line_rest(mut s)
+            blood_emit_item(source, mut attr_start, decl_start, end, mut docs, [], false, mut items)
+            continue
+        }
+
+        if kw == "use" {
+            s.skip_hspace()
+            let imp_start = s.pos
+            let end = blood_consume_line_rest(mut s)
+            let imp = source[imp_start..end].trim()
+            if !imp.is_empty() { raw_imports.push(imp) }
+            blood_emit_item(source, mut attr_start, decl_start, end, mut docs, [], false, mut items)
+            continue
+        }
+
+        // Skip modifiers (pub, priv, extern, async, unsafe, linear, default)
+        let active_kw = kw.clone()
+        while blood_is_modifier(active_kw) {
+            blood_skip_ws_and_comments(mut s)
+            if active_kw == "pub" && s.peek() == .Some('(') {
+                blood_skip_parens(mut s)
+                blood_skip_ws_and_comments(mut s)
+            }
+            let next_w = s.read_word()
+            if next_w.end == next_w.start {
+                active_kw = ""
+                break
+            }
+            decl_line = s.line
+            active_kw = s.slice(next_w).to_owned()
+        }
+
+        if active_kw == "test" || active_kw == "bench" {
+            let end = blood_scan_brace_item(mut s)
+            blood_emit_item(source, mut attr_start, decl_start, end, mut docs, [], true, mut items)
+            continue
+        }
+
+        let sym_kind = match active_kw {
+            "fn" => "function",
+            "struct" => "struct",
+            "enum" => "enum",
+            "trait" => "trait",
+            "service" => "service",
+            "effect" => "effect",
+            "layer" => "layer",
+            "impl" => "impl",
+            "type" => "type_alias",
+            "const" => "const",
+            "static" => "static",
+            _ => "",
+        }
+
+        if sym_kind.is_empty() {
+            let end = blood_consume_line_rest(mut s)
+            let _ = end
+            attr_start = .None
+            continue
+        }
+
+        let name = if active_kw == "impl" {
+            blood_read_impl_name(mut s)
+        } else {
+            blood_skip_ws_and_comments(mut s)
+            blood_read_dotted_name(mut s)
+        }
+        let show_in_tree = sym_kind != "const" && sym_kind != "static"
+        let symbols: Vec<NativeSymbol> = []
+        if !name.is_empty() {
+            symbols.push(NativeSymbol { name: name, kind: sym_kind, line: decl_line, show_in_tree: show_in_tree })
+        }
+
+        let end = if blood_is_value_decl(active_kw) {
+            blood_scan_value_item(mut s)
+        } else {
+            blood_scan_brace_item(mut s)
+        }
+        blood_emit_item(source, mut attr_start, decl_start, end, mut docs, move symbols, false, mut items)
+    }
+
+    NativeParse {
+        items: move items,
+        raw_imports: move raw_imports,
+        package_name: move package_name,
+    }
+}

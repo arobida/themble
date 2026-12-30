@@ -126,7 +126,7 @@ pub fn text_signature_near(chunk: Chunk, matches: [MatchLine], query: str) -> st
     let best: u64 = 0
     for i in 0..lines.len() {
         let t = lines[i].trim()
-        if t.is_empty() || t.starts_with("//") || t.starts_with("/*") || t.starts_with("*") || t.starts_with("#") { continue }
+        if t.is_empty() || t.starts_with("//") || t.starts_with("--") || t.starts_with("/*") || t.starts_with("*") || t.starts_with("#") { continue }
         if fallback == lines.len() { fallback = i }
         match text_declaration(t) {
             .None => continue

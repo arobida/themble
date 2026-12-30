@@ -1,0 +1,657 @@
+namespace themble
+
+@derive(Copy, Eq)
+priv enum SqlTokKind {
+    Word
+    QuotedIdent
+    StringLit
+    Punct
+    Number
+}
+
+@derive(Copy)
+priv struct SqlToken {
+    kind: SqlTokKind
+    start: u64
+    end: u64
+    line: u64
+}
+
+priv fn sql_is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+priv fn sql_is_word_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b >= 128
+}
+
+priv fn sql_is_tag_start(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+priv fn sql_is_tag_cont(b: u8) -> bool {
+    sql_is_tag_start(b) || sql_is_digit(b)
+}
+
+priv fn sql_tok_text(src: str, tok: SqlToken) -> view str {
+    src[tok.start..tok.end]
+}
+
+priv fn sql_tok_is_kw(src: str, tok: SqlToken, kw: str) -> bool {
+    tok.kind == .Word && scanner_ascii_eq_ci(src[tok.start..tok.end].clone(), kw)
+}
+
+priv fn sql_tok_is_punct(src: str, tok: SqlToken, ch: str) -> bool {
+    tok.kind == .Punct && src[tok.start..tok.end] == ch
+}
+
+/// Checks if `s.pos` starts a PostgreSQL dollar-quote delimiter `$tag$`.
+/// Returns the byte length of the opening delimiter, or 0 for parameters like `$1`.
+priv fn sql_dollar_quote_len(s: Scanner) -> u64 {
+    if s.peek() != .Some('$') { return 0 }
+    let i: u64 = 1
+    while s.pos + i < s.src.len() {
+        let b = s.src.byte(s.pos + i)
+        if b == '$' {
+            return i + 1
+        }
+        if i == 1 {
+            if !sql_is_tag_start(b) { return 0 }
+        } else {
+            if !sql_is_tag_cont(b) { return 0 }
+        }
+        i += 1
+    }
+    0
+}
+
+/// True when `[` at `s.pos` likely starts a T-SQL/SQLite bracketed identifier on the current line.
+priv fn sql_is_bracket_ident(s: Scanner, tokens: [SqlToken]) -> bool {
+    if s.peek() != .Some('[') { return false }
+    if tokens.len() > 0 {
+        let prev = tokens[tokens.len() - 1]
+        if prev.end == s.pos {
+            if prev.kind == .Word || prev.kind == .QuotedIdent || prev.kind == .Number {
+                return false
+            }
+            if prev.kind == .Punct {
+                let p = s.src[prev.start..prev.end]
+                if p == ")" || p == "]" { return false }
+            }
+        }
+    }
+    let i = s.pos + 1
+    while i < s.src.len() {
+        let b = s.src.byte(i)
+        if b == ']' { return i > s.pos + 1 }
+        if b == '\n' || b == '\r' || b == ';' { return false }
+        i += 1
+    }
+    false
+}
+
+/// True when `s.pos` starts a line-start `GO [count]` batch separator in T-SQL.
+priv fn sql_is_go_directive(s: Scanner) -> Option<u64> {
+    if !s.is_line_start(s.pos) || !s.starts_with_ci("go") { return .None }
+    let i = s.pos + 2
+    if i < s.src.len() {
+        let b = s.src.byte(i)
+        if b != ' ' && b != '\t' && b != '\r' && b != '\n' { return .None }
+    }
+    while i < s.src.len() && (s.src.byte(i) == ' ' || s.src.byte(i) == '\t') {
+        i += 1
+    }
+    while i < s.src.len() && sql_is_digit(s.src.byte(i)) {
+        i += 1
+    }
+    while i < s.src.len() && (s.src.byte(i) == ' ' || s.src.byte(i) == '\t') {
+        i += 1
+    }
+    if i < s.src.len() {
+        let b = s.src.byte(i)
+        if b == '-' && i + 1 < s.src.len() && s.src.byte(i + 1) == '-' {
+            while i < s.src.len() && s.src.byte(i) != '\n' { i += 1 }
+        } else if b != '\r' && b != '\n' {
+            return .None
+        }
+    }
+    if i < s.src.len() && s.src.byte(i) == '\r' { i += 1 }
+    if i < s.src.len() && s.src.byte(i) == '\n' { i += 1 }
+    .Some(i)
+}
+
+/// True when `s.pos` starts a line-start `DELIMITER <delim>` directive in MySQL.
+priv fn sql_parse_delimiter(mut s: Scanner) -> Option<str> {
+    if !s.is_line_start(s.pos) || !s.starts_with_ci("delimiter") { return .None }
+    let after = s.pos + 9
+    if after >= s.src.len() { return .None }
+    let sep = s.src.byte(after)
+    if sep != ' ' && sep != '\t' { return .None }
+    s.advance_n(9)
+    s.skip_hspace()
+    let start = s.pos
+    while !s.eof() && s.src.byte(s.pos) != '\n' && s.src.byte(s.pos) != '\r' {
+        s.pos += 1
+    }
+    let delim = s.src[start..s.pos].trim().clone()
+    if !s.eof() && s.src.byte(s.pos) == '\r' { s.pos += 1 }
+    if !s.eof() && s.src.byte(s.pos) == '\n' { let _ = s.advance_byte() }
+    if delim.is_empty() { return .None }
+    .Some(delim)
+}
+
+priv fn sql_unquote_ident(raw: view str) -> str {
+    let t = raw.trim()
+    if t.len() >= 2 {
+        let first = t.byte(0)
+        let last = t.byte(t.len() - 1)
+        if first == '"' && last == '"' {
+            return t[1..t.len() - 1].clone().replace("\"\"", "\"")
+        }
+        if first == '`' && last == '`' {
+            return t[1..t.len() - 1].clone().replace("``", "`")
+        }
+        if first == '[' && last == ']' {
+            return t[1..t.len() - 1].clone().replace("]]", "]")
+        }
+        if first == '\'' && last == '\'' {
+            return t[1..t.len() - 1].clone().replace("''", "'")
+        }
+    }
+    t.clone()
+}
+
+/// Parses psql `\i`, `\ir`, `\include`, `\include_relative`, MySQL `\.`, or top-level `SOURCE <path>`.
+priv fn sql_parse_include(mut s: Scanner, stmt_empty: bool) -> Option<str> {
+    if !s.is_line_start(s.pos) { return .None }
+    let consume: u64 = 0
+    let is_source = false
+    if s.starts_with("\\include_relative") {
+        let next = s.pos + 17
+        if next < s.src.len() && (s.src.byte(next) == ' ' || s.src.byte(next) == '\t') {
+            consume = 17
+        }
+    } else if s.starts_with("\\include") {
+        let next = s.pos + 8
+        if next < s.src.len() && (s.src.byte(next) == ' ' || s.src.byte(next) == '\t') {
+            consume = 8
+        }
+    } else if s.starts_with("\\ir") {
+        let next = s.pos + 3
+        if next < s.src.len() && (s.src.byte(next) == ' ' || s.src.byte(next) == '\t') {
+            consume = 3
+        }
+    } else if s.starts_with("\\i") || s.starts_with("\\.") {
+        let next = s.pos + 2
+        if next < s.src.len() && (s.src.byte(next) == ' ' || s.src.byte(next) == '\t') {
+            consume = 2
+        }
+    } else if stmt_empty && s.starts_with_ci("source") {
+        let next = s.pos + 6
+        if next < s.src.len() && (s.src.byte(next) == ' ' || s.src.byte(next) == '\t') {
+            consume = 6
+            is_source = true
+        }
+    }
+    if consume == 0 { return .None }
+    s.advance_n(consume)
+    s.skip_hspace()
+    let start = s.pos
+    if !s.eof() && (s.src.byte(s.pos) == '\'' || s.src.byte(s.pos) == '"') {
+        let q = s.src.byte(s.pos)
+        let r = s.skip_quoted(q, QuoteOptions { doubled: true, backslash: false })
+        while !s.eof() && s.src.byte(s.pos) != '\n' {
+            if is_source && s.src.byte(s.pos) == ';' {
+                s.pos += 1
+                break
+            }
+            s.pos += 1
+        }
+        if !s.eof() && s.src.byte(s.pos) == '\n' { let _ = s.advance_byte() }
+        let path = sql_unquote_ident(s.src[r.start..r.end])
+        if path.is_empty() { return .None }
+        return .Some(path)
+    }
+    while !s.eof() && s.src.byte(s.pos) != '\n' && s.src.byte(s.pos) != '\r' {
+        if is_source && s.src.byte(s.pos) == ';' { break }
+        s.pos += 1
+    }
+    let raw = s.src[start..s.pos].trim()
+    if is_source && !s.eof() && s.src.byte(s.pos) == ';' {
+        s.pos += 1
+    }
+    if !s.eof() && s.src.byte(s.pos) == '\r' { s.pos += 1 }
+    if !s.eof() && s.src.byte(s.pos) == '\n' { let _ = s.advance_byte() }
+    let path = sql_unquote_ident(raw)
+    if path.is_empty() { return .None }
+    .Some(path)
+}
+
+/// Peeks the next non-comment, non-whitespace word (or delimiter) starting from `s`.
+priv fn sql_peek_next_word(s: Scanner, active_delim: str) -> str {
+    let p = Scanner { src: s.src.clone(), pos: s.pos, line: s.line }
+    while !p.eof() {
+        p.skip_ws()
+        if p.eof() { return "" }
+        if p.starts_with("--") || p.peek() == .Some('#') {
+            let _ = p.skip_line_comment()
+            continue
+        }
+        if p.starts_with("/*") {
+            let _ = p.skip_block_comment("/*", "*/", true)
+            continue
+        }
+        if p.starts_with(active_delim) {
+            return active_delim.clone()
+        }
+        let b = p.src.byte(p.pos)
+        if sql_is_word_byte(b) {
+            let r = p.read_word()
+            return p.src[r.start..r.end].clone()
+        }
+        return p.src[p.pos..p.pos + 1].clone()
+    }
+    ""
+}
+
+priv fn sql_is_begin_tx_next(next_word: str, active_delim: str) -> bool {
+    if next_word.is_empty() || next_word == active_delim || next_word == ";" { return true }
+    for kw in ["transaction", "work", "deferred", "immediate", "exclusive", "isolation", "read", "distributed", "tran"] {
+        if scanner_ascii_eq_ci(next_word, kw) { return true }
+    }
+    false
+}
+
+priv fn sql_read_object_name(src: str, tokens: [SqlToken], start_idx: u64) -> Option<(str, u64, u64)> {
+    if start_idx >= tokens.len() { return .None }
+    let first = tokens[start_idx]
+    if first.kind != .Word && first.kind != .QuotedIdent { return .None }
+    let name = if first.kind == .QuotedIdent {
+        sql_unquote_ident(src[first.start..first.end])
+    } else {
+        src[first.start..first.end].clone()
+    }
+    if name.is_empty() { return .None }
+    let i = start_idx + 1
+    while i + 1 < tokens.len() && sql_tok_is_punct(src, tokens[i], ".") {
+        let seg = tokens[i + 1]
+        if seg.kind != .Word && seg.kind != .QuotedIdent { break }
+        let part = if seg.kind == .QuotedIdent {
+            sql_unquote_ident(src[seg.start..seg.end])
+        } else {
+            src[seg.start..seg.end].clone()
+        }
+        if part.is_empty() { break }
+        name.push(".")
+        name.push(part)
+        i += 2
+    }
+    .Some((name, first.line, i))
+}
+
+priv fn sql_object_kind(word: view str) -> Option<str> {
+    let w = word.clone()
+    if scanner_ascii_eq_ci(w, "table") { return .Some("table") }
+    if scanner_ascii_eq_ci(w, "view") { return .Some("view") }
+    if scanner_ascii_eq_ci(w, "function") || scanner_ascii_eq_ci(w, "aggregate") { return .Some("function") }
+    if scanner_ascii_eq_ci(w, "procedure") || scanner_ascii_eq_ci(w, "proc") { return .Some("procedure") }
+    if scanner_ascii_eq_ci(w, "trigger") { return .Some("trigger") }
+    if scanner_ascii_eq_ci(w, "index") { return .Some("index") }
+    if scanner_ascii_eq_ci(w, "type") || scanner_ascii_eq_ci(w, "domain") { return .Some("type") }
+    if scanner_ascii_eq_ci(w, "schema") || scanner_ascii_eq_ci(w, "database") { return .Some("schema") }
+    if scanner_ascii_eq_ci(w, "sequence") { return .Some("sequence") }
+    if scanner_ascii_eq_ci(w, "policy") { return .Some("policy") }
+    if scanner_ascii_eq_ci(w, "extension") { return .Some("extension") }
+    if scanner_ascii_eq_ci(w, "macro") { return .Some("macro") }
+    if scanner_ascii_eq_ci(w, "event") { return .Some("event") }
+    if scanner_ascii_eq_ci(w, "rule") { return .Some("rule") }
+    if scanner_ascii_eq_ci(w, "package") { return .Some("package") }
+    .None
+}
+
+priv fn sql_is_create_modifier(word: view str) -> bool {
+    let w = word.clone()
+    for kw in ["temp", "temporary", "global", "local", "unlogged", "unique", "fulltext", "spatial", "clustered", "nonclustered", "bitmap", "recursive", "materialized", "virtual", "external", "transient", "volatile", "public", "private", "secure", "immutable", "concurrently"] {
+        if scanner_ascii_eq_ci(w, kw) { return true }
+    }
+    false
+}
+
+priv fn sql_skip_parens(src: str, tokens: [SqlToken], idx: u64) -> Option<u64> {
+    if idx >= tokens.len() || !sql_tok_is_punct(src, tokens[idx], "(") { return .None }
+    let depth: u64 = 1
+    let i = idx + 1
+    while i < tokens.len() && depth > 0 {
+        if sql_tok_is_punct(src, tokens[i], "(") {
+            depth += 1
+        } else if sql_tok_is_punct(src, tokens[i], ")") {
+            depth -= 1
+        }
+        i += 1
+    }
+    .Some(i)
+}
+
+priv fn sql_extract_create_symbols(src: str, tokens: [SqlToken], mut out: Vec<NativeSymbol>) {
+    let i: u64 = 1
+    while i < tokens.len() {
+        let tok = tokens[i]
+        if tok.kind != .Word { return }
+        if sql_tok_is_kw(src, tok, "or") && i + 1 < tokens.len() {
+            if sql_tok_is_kw(src, tokens[i + 1], "replace") || sql_tok_is_kw(src, tokens[i + 1], "alter") {
+                i += 2
+                continue
+            }
+        }
+        if sql_tok_is_kw(src, tok, "definer") && i + 1 < tokens.len() && sql_tok_is_punct(src, tokens[i + 1], "=") {
+            i += 2
+            while i < tokens.len() {
+                if tokens[i].kind == .Word && sql_object_kind(sql_tok_text(src, tokens[i])).is_some() { break }
+                if tokens[i].kind == .Word && sql_is_create_modifier(sql_tok_text(src, tokens[i])) { break }
+                i += 1
+            }
+            continue
+        }
+        if sql_is_create_modifier(sql_tok_text(src, tok)) {
+            i += 1
+            continue
+        }
+        if sql_object_kind(sql_tok_text(src, tok)) is .Some(kind) {
+            i += 1
+            if kind == "package" && i < tokens.len() && sql_tok_is_kw(src, tokens[i], "body") {
+                i += 1
+            }
+            if i < tokens.len() && sql_tok_is_kw(src, tokens[i], "concurrently") {
+                i += 1
+            }
+            if i + 2 < tokens.len() && sql_tok_is_kw(src, tokens[i], "if") && sql_tok_is_kw(src, tokens[i + 1], "not") && sql_tok_is_kw(src, tokens[i + 2], "exists") {
+                i += 3
+            }
+            if kind == "index" && i < tokens.len() && sql_tok_is_kw(src, tokens[i], "on") {
+                return
+            }
+            if sql_read_object_name(src, tokens, i) is .Some((name, line, _)) {
+                out.push(NativeSymbol { name: name, kind: kind, line: line, show_in_tree: true })
+            }
+            return
+        }
+        return
+    }
+}
+
+priv fn sql_extract_cte_symbols(src: str, tokens: [SqlToken], mut out: Vec<NativeSymbol>) {
+    let i: u64 = 1
+    if i < tokens.len() && sql_tok_is_kw(src, tokens[i], "recursive") {
+        i += 1
+    }
+    while i < tokens.len() {
+        let name_tok = tokens[i]
+        if name_tok.kind != .Word && name_tok.kind != .QuotedIdent { break }
+        let name = if name_tok.kind == .QuotedIdent {
+            sql_unquote_ident(sql_tok_text(src, name_tok))
+        } else {
+            sql_tok_text(src, name_tok).to_owned()
+        }
+        let line = name_tok.line
+        i += 1
+        if i < tokens.len() && sql_tok_is_punct(src, tokens[i], "(") {
+            let .Some(after_cols) = sql_skip_parens(src, tokens, i) else { break }
+            i = after_cols
+        }
+        if i >= tokens.len() || !sql_tok_is_kw(src, tokens[i], "as") { break }
+        i += 1
+        if i < tokens.len() && sql_tok_is_kw(src, tokens[i], "not") { i += 1 }
+        if i < tokens.len() && sql_tok_is_kw(src, tokens[i], "materialized") { i += 1 }
+        if i >= tokens.len() || !sql_tok_is_punct(src, tokens[i], "(") { break }
+        let .Some(after_body) = sql_skip_parens(src, tokens, i) else { break }
+        i = after_body
+        if !name.is_empty() {
+            out.push(NativeSymbol { name: name, kind: "cte", line: line, show_in_tree: true })
+        }
+        if i < tokens.len() && sql_tok_is_punct(src, tokens[i], ",") {
+            i += 1
+            continue
+        }
+        break
+    }
+}
+
+priv fn sql_extract_symbols(src: str, tokens: [SqlToken]) -> Vec<NativeSymbol> {
+    let out: Vec<NativeSymbol> = []
+    if tokens.is_empty() { return out }
+    let first = tokens[0]
+    if sql_tok_is_kw(src, first, "create") {
+        sql_extract_create_symbols(src, tokens, mut out)
+    } else if sql_tok_is_kw(src, first, "with") {
+        sql_extract_cte_symbols(src, tokens, mut out)
+    }
+    out
+}
+
+priv fn sql_emit_statement(
+    src: str,
+    mut tokens: Vec<SqlToken>,
+    stmt_end: u64,
+    mut docs: DocCollector,
+    mut items: Vec<NativeItem>,
+) {
+    if tokens.is_empty() { return }
+    let decl_start = tokens[0].start
+    let end = if stmt_end > decl_start { stmt_end } else { tokens[tokens.len() - 1].end }
+    if end > src.len() { end = src.len() }
+    if decl_start >= end {
+        tokens.clear()
+        return
+    }
+    let attached = docs.take_before(src, decl_start, end)
+    let start = decl_start
+    if !attached.is_empty() && attached[0].start < start {
+        start = attached[0].start
+    }
+    let symbols = sql_extract_symbols(src, tokens)
+    tokens.clear()
+    items.push(NativeItem {
+        start: start,
+        declaration: decl_start,
+        end: end,
+        docs: move attached,
+        symbols: move symbols,
+        scope: .None,
+        is_test: false,
+    })
+}
+
+/// Pure-Blood multi-dialect SQL statement and DDL parser.
+pub fn sql_parse(source: str) -> NativeParse {
+    let s = Scanner.new(source)
+    let docs = DocCollector.new()
+    let items: Vec<NativeItem> = []
+    let raw_imports: Vec<str> = []
+    let tokens: Vec<SqlToken> = []
+    let active_delim: str = ";"
+    let paren_depth: i64 = 0
+    let begin_depth: i64 = 0
+    let case_depth: i64 = 0
+
+    while !s.eof() {
+        s.skip_ws()
+        if s.eof() { break }
+
+        // Comments: attach to DocCollector only when between statements.
+        if s.starts_with("--") || s.peek() == .Some('#') {
+            let r = s.skip_line_comment()
+            if tokens.is_empty() {
+                docs.push_comment(source, r)
+            }
+            continue
+        }
+        if s.starts_with("/*") {
+            let r = s.skip_block_comment("/*", "*/", true)
+            if tokens.is_empty() {
+                docs.push_comment(source, r)
+            }
+            continue
+        }
+
+        // Line-start directives when at top level.
+        if paren_depth == 0 && begin_depth == 0 && case_depth == 0 && s.is_line_start(s.pos) {
+            let directive_at = s.pos
+            if sql_parse_delimiter(mut s) is .Some(new_delim) {
+                if !tokens.is_empty() {
+                    sql_emit_statement(source, mut tokens, directive_at, mut docs, mut items)
+                }
+                active_delim = move new_delim
+                docs.reset_at(s.pos)
+                continue
+            }
+            if active_delim == ";" {
+                if sql_is_go_directive(s) is .Some(after_go) {
+                    if !tokens.is_empty() {
+                        sql_emit_statement(source, mut tokens, directive_at, mut docs, mut items)
+                    }
+                    while s.pos < after_go { let _ = s.advance_byte() }
+                    docs.reset_at(s.pos)
+                    continue
+                }
+            }
+            if sql_parse_include(mut s, tokens.is_empty()) is .Some(path) {
+                raw_imports.push(move path)
+                docs.reset_at(s.pos)
+                continue
+            }
+        }
+
+        // Active statement terminator.
+        if paren_depth == 0 && begin_depth == 0 && case_depth == 0 && s.starts_with(active_delim) {
+            s.advance_n(active_delim.len())
+            if !tokens.is_empty() {
+                sql_emit_statement(source, mut tokens, s.pos, mut docs, mut items)
+            } else {
+                docs.reset_at(s.pos)
+            }
+            continue
+        }
+
+        let b = s.src.byte(s.pos)
+        let tok_line = s.line
+
+        // Postgres E'...' escape string.
+        if (b == 'E' || b == 'e') && s.peek_at(1) == .Some('\'') {
+            let start = s.pos
+            let _ = s.advance_byte()
+            let r = s.skip_quoted('\'', QuoteOptions { doubled: true, backslash: true })
+            tokens.push(SqlToken { kind: .StringLit, start: start, end: r.end, line: tok_line })
+            continue
+        }
+
+        // Standard single-quoted string literal.
+        if b == '\'' {
+            let r = s.skip_quoted('\'', QuoteOptions { doubled: true, backslash: true })
+            tokens.push(SqlToken { kind: .StringLit, start: r.start, end: r.end, line: tok_line })
+            continue
+        }
+
+        // Double-quoted or backtick-quoted identifier.
+        if b == '"' || b == '`' {
+            let r = s.skip_quoted(b, QuoteOptions { doubled: true, backslash: false })
+            tokens.push(SqlToken { kind: .QuotedIdent, start: r.start, end: r.end, line: tok_line })
+            continue
+        }
+
+        // T-SQL / SQLite bracketed identifier.
+        if b == '[' && sql_is_bracket_ident(s, tokens) {
+            let r = s.skip_quoted(']', QuoteOptions { doubled: true, backslash: false })
+            tokens.push(SqlToken { kind: .QuotedIdent, start: r.start, end: r.end, line: tok_line })
+            continue
+        }
+
+        // PostgreSQL dollar-quoted string.
+        if b == '$' {
+            let tag_len = sql_dollar_quote_len(s)
+            if tag_len > 0 {
+                let tag = s.src[s.pos..s.pos + tag_len].clone()
+                let r = s.skip_delimited_tag(tag_len, tag)
+                tokens.push(SqlToken { kind: .StringLit, start: r.start, end: r.end, line: tok_line })
+                continue
+            }
+        }
+
+        // Numbers.
+        if sql_is_digit(b) {
+            let start = s.pos
+            while !s.eof() && (sql_is_digit(s.src.byte(s.pos)) || s.src.byte(s.pos) == '.' || s.src.byte(s.pos) == '_') {
+                s.pos += 1
+            }
+            tokens.push(SqlToken { kind: .Number, start: start, end: s.pos, line: tok_line })
+            continue
+        }
+
+        // Words (ASCII or UTF-8 identifiers / keywords).
+        if sql_is_word_byte(b) {
+            let r = s.read_word()
+            let tok = SqlToken { kind: .Word, start: r.start, end: r.end, line: tok_line }
+            tokens.push(tok)
+            if sql_tok_is_kw(source, tok, "case") {
+                case_depth += 1
+            } else if sql_tok_is_kw(source, tok, "begin") {
+                let is_tx = tokens.len() == 1 && sql_is_begin_tx_next(sql_peek_next_word(s, active_delim), active_delim)
+                if !is_tx { begin_depth += 1 }
+            } else if sql_tok_is_kw(source, tok, "end") {
+                let next_kw = sql_peek_next_word(s, active_delim)
+                if scanner_ascii_eq_ci(next_kw, "if") || scanner_ascii_eq_ci(next_kw, "loop") || scanner_ascii_eq_ci(next_kw, "while") || scanner_ascii_eq_ci(next_kw, "repeat") || scanner_ascii_eq_ci(next_kw, "for") {
+                    s.skip_ws()
+                    while !s.eof() && (s.starts_with("--") || s.peek() == .Some('#') || s.starts_with("/*")) {
+                        if s.starts_with("/*") { let _ = s.skip_block_comment("/*", "*/", true) }
+                        else { let _ = s.skip_line_comment() }
+                        s.skip_ws()
+                    }
+                    let end_line = s.line
+                    let er = s.read_word()
+                    tokens.push(SqlToken { kind: .Word, start: er.start, end: er.end, line: end_line })
+                } else if scanner_ascii_eq_ci(next_kw, "case") || scanner_ascii_eq_ci(next_kw, "try") || scanner_ascii_eq_ci(next_kw, "catch") {
+                    let is_case = scanner_ascii_eq_ci(next_kw, "case")
+                    s.skip_ws()
+                    while !s.eof() && (s.starts_with("--") || s.peek() == .Some('#') || s.starts_with("/*")) {
+                        if s.starts_with("/*") { let _ = s.skip_block_comment("/*", "*/", true) }
+                        else { let _ = s.skip_line_comment() }
+                        s.skip_ws()
+                    }
+                    let end_line = s.line
+                    let er = s.read_word()
+                    tokens.push(SqlToken { kind: .Word, start: er.start, end: er.end, line: end_line })
+                    if is_case {
+                        if case_depth > 0 { case_depth -= 1 }
+                    } else {
+                        if begin_depth > 0 { begin_depth -= 1 }
+                    }
+                } else if case_depth > 0 {
+                    case_depth -= 1
+                } else if begin_depth > 0 {
+                    begin_depth -= 1
+                }
+            }
+            continue
+        }
+
+        // Single-character or UTF-8 punctuation.
+        let start = s.pos
+        let step = if b < 128 { 1 } else { std.text.decode_char(source, s.pos).len }
+        if step == 0 { step = 1 }
+        s.advance_n(step)
+        let punct = SqlToken { kind: .Punct, start: start, end: s.pos, line: tok_line }
+        tokens.push(punct)
+        if b == '(' { paren_depth += 1 }
+        else if b == ')' && paren_depth > 0 { paren_depth -= 1 }
+    }
+
+    if !tokens.is_empty() {
+        let last_end = tokens[tokens.len() - 1].end
+        sql_emit_statement(source, mut tokens, last_end, mut docs, mut items)
+    }
+
+    NativeParse {
+        items: move items,
+        raw_imports: move raw_imports,
+        package_name: .None,
+    }
+}

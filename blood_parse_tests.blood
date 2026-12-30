@@ -1,0 +1,113 @@
+namespace themble
+
+priv fn blood_test_joined(chunks: Vec<Chunk>) -> str {
+    let text: str = ""
+    for c in chunks { text.push(c.content) }
+    text
+}
+
+priv fn blood_test_has_chunk_sym(chunks: Vec<Chunk>, name: str) -> bool {
+    for c in chunks {
+        for s in c.symbols {
+            if s.name == .Some(name.clone()) { return true }
+        }
+    }
+    false
+}
+
+priv fn blood_test_has_graph_sym(f: GraphFile, kind: str, name: str) -> bool {
+    for s in f.symbols {
+        if s.kind == kind && s.name == name { return true }
+    }
+    false
+}
+
+test "scanner skip_raw_hash_string handles raw strings and ignores identifiers" {
+    let s = Scanner.new("r\"a\\b\" r#\"has \"quotes\" inside\"# return")
+    let .Some(r1) = s.skip_raw_hash_string('r') else { assert false; return }
+    assert s.slice(r1) == "r\"a\\b\""
+    s.skip_ws()
+    let .Some(r2) = s.skip_raw_hash_string('r') else { assert false; return }
+    assert s.slice(r2) == "r#\"has \"quotes\" inside\"#"
+    s.skip_ws()
+    assert s.skip_raw_hash_string('r').is_none()
+    let w = s.peek_word_at(s.pos)
+    assert s.slice(w) == "return"
+}
+
+test "blood parser chunks declarations, preserves bytes, and handles raw string braces" {
+    provide { themble_grammars.TreeSitter } {
+        let pad = std.text.repeat("x", DESIRED_CHUNK_LENGTH_CHARS)
+        let src = "namespace demo\n\nconst LIMIT: u64 = 10\ntype Id = u64\n\n/// Point doc\n@derive(Copy)\npub struct Point {\n    pub x: i32\n}\n\npriv enum Color { Red, Blue }\ntrait Draw { fn draw(self) }\nservice Store { fn get(k: str) -> str }\neffect Fail { fn fail(msg: str) }\nlayer MemStore for Store {}\nimpl Draw for Point { fn draw(self) {} }\n\npub fn Point.norm(\n    p: Point,\n) -> str {\n    let a = \"}\"\n    let b = r#\"}\"#\n    let c = \"$pad\"\n    c\n}\n\npub struct Unit\nextern fn c_fn(x: i32) -> i32\n\ntest \"ignores prose in tree\" {\n    let p = Point { x: 1 }\n    assert p.x == 1\n}\n"
+        let chunks = chunk_source(src, "demo.blood", .Some("blood"))
+        assert chunks.len() >= 2
+        assert blood_test_joined(chunks) == src
+        for sym in ["LIMIT", "Id", "Point", "Color", "Draw", "Store", "Fail", "MemStore", "Point.norm", "Unit", "c_fn"] {
+            assert blood_test_has_chunk_sym(chunks, sym)
+        }
+        let saw_test = for c in chunks {
+            if c.is_test { break true }
+        } else { false }
+        assert saw_test
+    }
+}
+
+test "blood parser handles malformed unclosed input safely" {
+    provide { themble_grammars.TreeSitter } {
+        let broken = "pub fn unclosed(x: i32) {\n    let s = \"never closed\n"
+        let chunks = chunk_source(broken, "broken.blood", .Some("blood"))
+        assert chunks.len() == 1
+        assert blood_test_joined(chunks) == broken
+    }
+}
+
+test "blood doc comments and attributes round trip with UTF-8 index_pack" {
+    provide { themble_grammars.TreeSitter } {
+        let src = "/// café doc\n@derive(Copy)\npub struct Café {\n    pub id: u64\n}\n"
+        let chunks = chunk_source(src, "utf8.blood", .Some("blood"))
+        assert chunks.len() == 1
+        assert chunks[0].symbols.len() == 1
+        assert chunks[0].symbols[0].name == .Some("Café")
+        assert chunks[0].symbols[0].docs.len() == 1
+        let d = chunks[0].symbols[0].docs[0]
+        assert src[d.start..d.end] == "/// café doc"
+        let packed = index_pack(chunks)
+        let .Some(unpacked) = index_unpack(packed, src, "utf8.blood", .Some("blood")) else {
+            assert false
+            return
+        }
+        assert unpacked.len() == 1
+        assert unpacked[0].symbols[0].name == .Some("Café")
+        assert unpacked[0].symbols[0].docs.len() == 1
+    }
+}
+
+test "blood graph_extract captures package, kinds, and skips test prose" {
+    provide { themble_grammars.TreeSitter } {
+        let src = "namespace demo\nconst MAX: u64 = 1\ntype Alias = u64\npub struct Boxed { x: u64 }\npriv enum Mode { A, B }\ntrait Run { fn run(self) }\nservice Api { fn ping(self) }\nimpl Run for Boxed { fn run(self) {} }\npub fn helper() {}\ntest \"skip me\" {}\n"
+        let .Some(f) = graph_extract("demo.blood", "blood", src) else { assert false; return }
+        assert f.package_name == .Some("demo")
+        assert blood_test_has_graph_sym(f, "const", "MAX")
+        assert blood_test_has_graph_sym(f, "type_alias", "Alias")
+        assert blood_test_has_graph_sym(f, "struct", "Boxed")
+        assert blood_test_has_graph_sym(f, "enum", "Mode")
+        assert blood_test_has_graph_sym(f, "trait", "Run")
+        assert blood_test_has_graph_sym(f, "service", "Api")
+        assert blood_test_has_graph_sym(f, "impl", "Boxed")
+        assert blood_test_has_graph_sym(f, "function", "helper")
+        let has_test = for s in f.symbols {
+            if s.name == "skip me" { break true }
+        } else { false }
+        assert !has_test
+    }
+}
+
+test "tree_symbols and has_structural_parser support blood" {
+    provide { themble_grammars.TreeSitter } {
+        assert has_structural_parser("scanner.blood", "blood")
+        let src = "const HIDDEN: u64 = 1\nfn a() {}\nfn b() {}\nfn c() {}\nfn d() {}\nfn e() {}\nfn f() {}\nfn g() {}\ntest \"not shown\" {}\n"
+        let out = std.bytes.Bytes.new()
+        tree_symbols(src, "demo.blood", mut out)
+        assert (out.to_str() ?? "") == "  (a, b, c, d, e, f, +1)"
+    }
+}

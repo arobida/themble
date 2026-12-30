@@ -27,6 +27,7 @@ priv fn g_qualified(files: Map<str, GraphFile>, src: str, module: str) -> str {
     let dir = g_parent(src)
     let rust = src.ends_with(".rs")
     let py = src.ends_with(".py")
+    let sql = src.ends_with(".sql")
     let bases: Vec<str> = []
     let suffixes: Vec<str> = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js", "/index.jsx"]
     if rust {
@@ -54,6 +55,7 @@ priv fn g_qualified(files: Map<str, GraphFile>, src: str, module: str) -> str {
         }
     } else {
         if py { suffixes = [".py", "/__init__.py"] }
+        if sql { suffixes = ["", ".sql"] }
         if py && module.starts_with(".") {
             let local = dir.clone()
             let i: u64 = 1

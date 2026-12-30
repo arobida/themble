@@ -133,7 +133,7 @@ pub fn graph_cli(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, themble_gram
     let files: Map<str, GraphFile> = Map.new()
     for p in paths {
         let .Some(lang) = language_for_path(p) else { continue }
-        if themble_grammars.grammar_for(p, lang).is_none() { continue }
+        if !has_structural_parser(p, lang) { continue }
         let source = std.sys.Fs.read_text(std.path.join(root, p)) ?? { continue }
         if graph_extract(p, lang, source) is .Some(f) { files.insert(p.clone(), move f) }
     }

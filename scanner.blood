@@ -1,0 +1,298 @@
+namespace themble
+
+/// Reusable byte-level scanner for pure-Blood structural parsers.
+pub struct Scanner {
+    pub src: str
+    pub pos: u64
+    pub line: u64
+}
+
+priv fn scanner_lower_byte(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+}
+
+priv fn scanner_is_ws(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+priv fn scanner_is_hspace(b: u8) -> bool {
+    b == ' ' || b == '\t'
+}
+
+priv fn scanner_is_ident_start(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+priv fn scanner_is_ident_cont(b: u8) -> bool {
+    scanner_is_ident_start(b) || (b >= '0' && b <= '9') || b == '$'
+}
+
+/// Case-insensitive ASCII equality without allocating.
+pub fn scanner_ascii_eq_ci(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if scanner_lower_byte(a.byte(i)) != scanner_lower_byte(b.byte(i)) { return false }
+    }
+    true
+}
+
+pub fn Scanner.new(src: str) -> Scanner {
+    Scanner { src: src.clone(), pos: 0, line: 1 }
+}
+
+pub fn Scanner.eof(s: Scanner) -> bool {
+    s.pos >= s.src.len()
+}
+
+pub fn Scanner.peek(s: Scanner) -> Option<u8> {
+    if s.pos < s.src.len() { .Some(s.src.byte(s.pos)) } else { .None }
+}
+
+pub fn Scanner.peek_at(s: Scanner, offset: u64) -> Option<u8> {
+    if offset < s.src.len() && s.pos < s.src.len() - offset {
+        .Some(s.src.byte(s.pos + offset))
+    } else {
+        .None
+    }
+}
+
+pub fn Scanner.starts_with(s: Scanner, prefix: str) -> bool {
+    let n = prefix.len()
+    if n > s.src.len() - s.pos { return false }
+    for i in 0..n {
+        if s.src.byte(s.pos + i) != prefix.byte(i) { return false }
+    }
+    true
+}
+
+pub fn Scanner.starts_with_ci(s: Scanner, prefix: str) -> bool {
+    let n = prefix.len()
+    if n > s.src.len() - s.pos { return false }
+    for i in 0..n {
+        if scanner_lower_byte(s.src.byte(s.pos + i)) != scanner_lower_byte(prefix.byte(i)) { return false }
+    }
+    true
+}
+
+pub fn Scanner.advance_byte(mut s: Scanner) -> u8 {
+    let b = s.src.byte(s.pos)
+    s.pos += 1
+    if b == '\n' { s.line += 1 }
+    b
+}
+
+pub fn Scanner.advance_n(mut s: Scanner, n: u64) {
+    let rem = s.src.len() - s.pos
+    let count = if n < rem { n } else { rem }
+    for _ in 0..count {
+        let _ = s.advance_byte()
+    }
+}
+
+pub fn Scanner.skip_ws(mut s: Scanner) {
+    while !s.eof() && scanner_is_ws(s.src.byte(s.pos)) {
+        let _ = s.advance_byte()
+    }
+}
+
+pub fn Scanner.skip_hspace(mut s: Scanner) {
+    while !s.eof() && scanner_is_hspace(s.src.byte(s.pos)) {
+        s.pos += 1
+    }
+}
+
+/// True when only ASCII horizontal whitespace precedes `at` on its line.
+pub fn Scanner.is_line_start(s: Scanner, at: u64) -> bool {
+    let i = at
+    while i > 0 {
+        let b = s.src.byte(i - 1)
+        if b == '\n' { return true }
+        if !scanner_is_hspace(b) { return false }
+        i -= 1
+    }
+    true
+}
+
+/// Consumes from `s.pos` up to (not including) `\n` or EOF. Strips trailing `\r` from the returned range.
+pub fn Scanner.skip_line_comment(mut s: Scanner) -> ByteRange {
+    let start = s.pos
+    while !s.eof() && s.src.byte(s.pos) != '\n' {
+        s.pos += 1
+    }
+    let end = s.pos
+    if end > start && s.src.byte(end - 1) == '\r' { end -= 1 }
+    ByteRange { start: start, end: end }
+}
+
+/// Consumes a block comment starting at `s.pos`, handling nesting when requested.
+pub fn Scanner.skip_block_comment(mut s: Scanner, open: str, close: str, nested: bool) -> ByteRange {
+    let start = s.pos
+    let depth: u64 = 1
+    if s.starts_with(open) {
+        s.advance_n(open.len())
+    }
+    while !s.eof() && depth > 0 {
+        if nested && !open.is_empty() && s.starts_with(open) {
+            depth += 1
+            s.advance_n(open.len())
+        } else if !close.is_empty() && s.starts_with(close) {
+            depth -= 1
+            s.advance_n(close.len())
+        } else {
+            let _ = s.advance_byte()
+        }
+    }
+    ByteRange { start: start, end: s.pos }
+}
+
+/// Escape rules for quoted spans scanned with `Scanner.skip_quoted`.
+@derive(Copy)
+pub struct QuoteOptions {
+    pub doubled: bool = false
+    pub backslash: bool = false
+}
+
+/// Consumes a quoted span starting on the opening delimiter byte.
+pub fn Scanner.skip_quoted(mut s: Scanner, close: u8, opts: QuoteOptions) -> ByteRange {
+    let start = s.pos
+    if !s.eof() {
+        let _ = s.advance_byte()
+    }
+    while !s.eof() {
+        let b = s.advance_byte()
+        if opts.backslash && b == '\\' {
+            if !s.eof() {
+                let _ = s.advance_byte()
+            }
+            continue
+        }
+        if b == close {
+            if opts.doubled && s.peek() == .Some(close) {
+                let _ = s.advance_byte()
+                continue
+            }
+            break
+        }
+    }
+    ByteRange { start: start, end: s.pos }
+}
+
+/// Consumes an opening tag of `open_len` bytes, then scans until `close_tag` or EOF.
+pub fn Scanner.skip_delimited_tag(mut s: Scanner, open_len: u64, close_tag: str) -> ByteRange {
+    let start = s.pos
+    s.advance_n(open_len)
+    while !s.eof() {
+        if s.starts_with(close_tag) {
+            s.advance_n(close_tag.len())
+            break
+        }
+        let _ = s.advance_byte()
+    }
+    ByteRange { start: start, end: s.pos }
+}
+
+/// Scans a raw hash-delimited string such as `r"..."` or `r#"..."#`.
+/// Returns `.None` without advancing if `s.pos` does not start with `<prefix>#*"`.
+pub fn Scanner.skip_raw_hash_string(mut s: Scanner, prefix: u8) -> Option<ByteRange> {
+    if s.peek() != .Some(prefix) { return .None }
+    let i = s.pos + 1
+    let hashes: u64 = 0
+    while i < s.src.len() && s.src.byte(i) == '#' {
+        hashes += 1
+        i += 1
+    }
+    if i >= s.src.len() || s.src.byte(i) != '"' { return .None }
+    let close_tag = "\""
+    for _ in 0..hashes { close_tag.push("#") }
+    .Some(s.skip_delimited_tag(1 + hashes + 1, close_tag))
+}
+
+/// Reads an identifier range starting at byte offset `at` without mutating `s`.
+pub fn Scanner.peek_word_at(s: Scanner, at: u64) -> ByteRange {
+    let p = at
+    while p < s.src.len() {
+        let b = s.src.byte(p)
+        if b < 128 {
+            if p == at {
+                if !scanner_is_ident_start(b) { break }
+            } else {
+                if !scanner_is_ident_cont(b) { break }
+            }
+            p += 1
+        } else {
+            let d = std.text.decode_char(s.src, p)
+            if d.len == 0 { break }
+            p += d.len
+        }
+    }
+    ByteRange { start: at, end: p }
+}
+
+/// Reads an ASCII identifier word or UTF-8 non-ASCII identifier characters safely on char boundaries.
+pub fn Scanner.read_word(mut s: Scanner) -> ByteRange {
+    let start = s.pos
+    while !s.eof() {
+        let b = s.src.byte(s.pos)
+        if b < 128 {
+            if s.pos == start {
+                if !scanner_is_ident_start(b) { break }
+            } else {
+                if !scanner_is_ident_cont(b) { break }
+            }
+            s.pos += 1
+        } else {
+            let d = std.text.decode_char(s.src, s.pos)
+            if d.len == 0 { break }
+            s.pos += d.len
+        }
+    }
+    ByteRange { start: start, end: s.pos }
+}
+
+pub fn Scanner.slice(s: Scanner, r: ByteRange) -> view str {
+    s.src[r.start..r.end]
+}
+
+/// Tracks standalone leading doc comments and resets them across blank lines or code gaps.
+pub struct DocCollector {
+    pub docs: Vec<ByteRange>
+    pub last_end: u64
+}
+
+pub fn DocCollector.new() -> DocCollector {
+    DocCollector { docs: [], last_end: 0 }
+}
+
+pub fn DocCollector.observe_gap(mut d: DocCollector, src: str, next_start: u64) {
+    if next_start > d.last_end {
+        let gap: view str = src[d.last_end..next_start]
+        if chunking_newlines(gap) > 1 || !chunking_is_blank(gap) {
+            d.docs.clear()
+        }
+    }
+}
+
+pub fn DocCollector.push_comment(mut d: DocCollector, src: str, range: ByteRange) {
+    d.observe_gap(src, range.start)
+    if chunking_leading_doc(src, range.start, range.end) {
+        let end = range.start + chunking_trim_end_at(src[range.start..range.end])
+        d.last_end = end
+        if end > range.start {
+            d.docs.push(ByteRange { start: range.start, end: end })
+        }
+    } else {
+        d.docs.clear()
+        d.last_end = range.end
+    }
+}
+
+pub fn DocCollector.take_before(mut d: DocCollector, src: str, decl_start: u64, item_end: u64) -> Vec<ByteRange> {
+    d.observe_gap(src, decl_start)
+    d.last_end = item_end
+    std.mem.take(mut d.docs)
+}
+
+pub fn DocCollector.reset_at(mut d: DocCollector, pos: u64) {
+    d.docs.clear()
+    d.last_end = pos
+}

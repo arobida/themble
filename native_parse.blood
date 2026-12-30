@@ -1,0 +1,115 @@
+namespace themble
+
+/// A symbol extracted by a pure-Blood structural parser.
+pub struct NativeSymbol {
+    pub name: str
+    pub kind: str
+    pub line: u64
+    pub show_in_tree: bool
+}
+
+/// A structural item (statement, declaration, or block) returned by a native parser.
+pub struct NativeItem {
+    pub start: u64
+    pub declaration: u64
+    pub end: u64
+    pub docs: Vec<ByteRange>
+    pub symbols: Vec<NativeSymbol>
+    pub scope: Option<str>
+    pub is_test: bool
+}
+
+/// Full structural parse output shared by chunking, dependency graphs, and `tree --symbols`.
+pub struct NativeParse {
+    pub items: Vec<NativeItem>
+    pub raw_imports: Vec<str>
+    pub package_name: Option<str>
+}
+
+pub fn native_supports(path: str, lang: str) -> bool {
+    let _ = path
+    lang == "sql" || lang == "blood"
+}
+
+/// True when a file has either a Tree-sitter grammar or a native pure-Blood parser.
+pub fn has_structural_parser(path: str, lang: str) -> bool needs { themble_grammars.TreeSitter } {
+    themble_grammars.grammar_for(path, lang).is_some() || native_supports(path, lang)
+}
+
+pub fn native_parse(path: str, lang: str, source: str) -> Option<NativeParse> {
+    let _ = path
+    match lang {
+        "sql" => .Some(sql_parse(source)),
+        "blood" => .Some(blood_parse(source)),
+        _ => .None,
+    }
+}
+
+pub fn native_to_boundaries(source: str, move parsed: NativeParse) -> Option<Vec<ChunkBoundary>> {
+    if parsed.items.is_empty() { return .None }
+    let boundaries: Vec<ChunkBoundary> = []
+    for j in 0..parsed.items.len() {
+        let start = parsed.items[j].start
+        let declaration = parsed.items[j].declaration
+        let end = parsed.items[j].end
+        if start > declaration || declaration >= end || end > source.len() { continue }
+        let symbols: Vec<SymbolSpan> = []
+        if parsed.items[j].symbols.is_empty() {
+            if !parsed.items[j].docs.is_empty() {
+                symbols.push(SymbolSpan {
+                    start: start,
+                    declaration: declaration,
+                    end: end,
+                    name: .None,
+                    docs: std.mem.take(mut parsed.items[j].docs),
+                })
+            }
+        } else {
+            for k in 0..parsed.items[j].symbols.len() {
+                symbols.push(SymbolSpan {
+                    start: start,
+                    declaration: declaration,
+                    end: end,
+                    name: .Some(parsed.items[j].symbols[k].name.clone()),
+                    docs: parsed.items[j].docs.clone(),
+                })
+            }
+        }
+        boundaries.push(ChunkBoundary {
+            symbols: move symbols,
+            scope: std.mem.take(mut parsed.items[j].scope),
+            is_test: parsed.items[j].is_test,
+            start: start,
+            end: end,
+        })
+    }
+    if boundaries.is_empty() { return .None }
+    .Some(chunking_finalize_boundaries(source, move boundaries))
+}
+
+pub fn native_to_graph(move parsed: NativeParse) -> GraphFile {
+    let symbols: Vec<GraphSymbol> = []
+    for item in parsed.items {
+        for sym in item.symbols {
+            symbols.push(GraphSymbol { name: sym.name.clone(), kind: sym.kind.clone(), line: sym.line })
+        }
+    }
+    GraphFile {
+        symbols: move symbols,
+        raw_imports: move parsed.raw_imports,
+        depends_on: [],
+        package_name: move parsed.package_name,
+    }
+}
+
+pub fn native_tree_symbol_names(parsed: NativeParse) -> Vec<str> {
+    let names: Vec<str> = []
+    for item in parsed.items {
+        for sym in item.symbols {
+            if sym.show_in_tree && !names.contains(sym.name.clone()) {
+                names.push(sym.name.clone())
+            }
+        }
+    }
+    names
+}

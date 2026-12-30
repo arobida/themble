@@ -63,7 +63,7 @@ pub fn scan_graph(root: str, chunks: [Chunk]) -> DependencyGraph needs { std.sys
         let p = c.file_path
         if !seen.insert(p.clone()) { continue }
         let .Some(lang) = c.language else { continue }
-        if themble_grammars.grammar_for(p, lang).is_none() { continue }
+        if !has_structural_parser(p, lang) { continue }
         let .Some(source) = index_source(std.path.join(root, p)) else { continue }
         let key = index_hash("$p\0$source")
         if cache.rows.get_view(key) is .Some(data) {

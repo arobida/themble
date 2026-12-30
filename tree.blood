@@ -140,8 +140,26 @@ fn tree_symbol(t: themble_grammars.Tree, at: u64) -> Option<str> needs { themble
     .Some(std.text.from_utf8_lossy(t.src.view_of()[n.start.to_u64()..n.end.to_u64()]))
 }
 
+fn tree_format_symbols(names: [str], mut out: std.bytes.Bytes) {
+    if names.len() == 0 { return }
+    out.push_str("  (")
+    let i: u64 = 0
+    while i < names.len() && i < 6 {
+        if i > 0 { out.push_str(", ") }
+        out.push_str(names[i])
+        i += 1
+    }
+    if names.len() > 6 { out.push_str(", +${names.len() - 6}") }
+    out.push_str(")")
+}
+
 fn tree_symbols(source: str, path: str, mut out: std.bytes.Bytes) needs { themble_grammars.TreeSitter } {
     let .Some(lang) = language_for_path(path) else { return }
+    if native_parse(path, lang, source) is .Some(parsed) {
+        let names = native_tree_symbol_names(parsed)
+        tree_format_symbols(names, mut out)
+        return
+    }
     let .Some(id) = themble_grammars.grammar_for(path, lang) else { return }
     let t = themble_grammars.parse(id, std.bytes.of_str(source), [])
     let nested = lang == "html" || lang == "css" || lang == "json" || lang == "toml" || lang == "yaml" || lang == "markdown"
@@ -150,16 +168,12 @@ fn tree_symbols(source: str, path: str, mut out: std.bytes.Bytes) needs { thembl
     while i < t.nodes.len() {
         if tree_symbol(t, i) is .Some(name) {
             if !names.contains(name) {
-                if names.len() == 0 { out.push_str("  (") }
-                else if names.len() < 6 { out.push_str(", ") }
-                if names.len() < 6 { out.push_str(name) }
                 names.push(name)
             }
         }
         i = if nested { i + 1 } else { t.nodes[i].next.to_u64() }
     }
-    if names.len() > 6 { out.push_str(", +${names.len() - 6}") }
-    if names.len() > 0 { out.push_str(")") }
+    tree_format_symbols(names, mut out)
 }
 
 test "tree directories hide leaves and keep final connector" {

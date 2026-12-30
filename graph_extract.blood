@@ -546,6 +546,9 @@ priv fn g_import(t: themble_grammars.Tree, i: u64, k: str, lang: str, mut f: Gra
 }
 
 pub fn graph_extract(path: str, lang: str, source: str) -> Option<GraphFile> needs { themble_grammars.TreeSitter } {
+    if native_parse(path, lang, source) is .Some(parsed) {
+        return .Some(native_to_graph(move parsed))
+    }
     let .Some(id) = themble_grammars.grammar_for(path, lang) else { return .None }
     let t = themble_grammars.parse(id, std.bytes.of_str(source), [])
     if t.nodes.is_empty() { return .None }
