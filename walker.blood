@@ -78,21 +78,23 @@ pub fn is_likely_minified(path: str) -> bool {
 }
 
 pub fn walk_selected(root: str, include_text: bool, langs: Vec<str>) -> Option<Vec<str>> needs { std.sys.Fs, std.sys.Stdio } {
-    let opts = walk.Options.new([root.clone()])
+    let opts = walk.Options.from_strs([root.clone()])
     opts.hidden = true
     opts.gitignore = .RepoOnly
     opts.ignore = walk.IgnoreOptions { no_ignore_global: true, no_ignore_exclude: true, no_ignore_parent: true }
     for dir in [".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".cache", ".themble", ".next", "dist", "build", ".eggs"] {
         opts.excludes.push(walk.Glob.parse(dir))
     }
-    let w = walk.Walk.new(opts)
+    let w = walk.Walk.new(move opts)
     let paths: Vec<str> = []
     while w.next() is .Some(e) {
         if e.kind != .File { continue }
-        let .Some(lang) = language_for_path(e.name) else { continue }
+        let name = e.name.to_str() catch { std.Malformed { .. } => continue }
+        let rel = e.rel.to_str() catch { std.Malformed { .. } => continue }
+        let .Some(lang) = language_for_path(name) else { continue }
         if !include_text && language_content(lang) != "code" { continue }
         if langs.len() > 0 && !langs.contains(lang) { continue }
-        if !is_likely_minified(e.name) { paths.push(e.rel) }
+        if !is_likely_minified(name) { paths.push(rel) }
     }
     for err in w.all_errors() { std.sys.Stdio.eprintln(err); return .None }
     .Some(paths)

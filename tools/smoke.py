@@ -74,10 +74,11 @@ def check(root):
         out = run("install-skill", "--dir", project)
         assert "already installed" in out, out
         target = project / ".agents" / "skills" / "blood"
+        bundled_version = (source / ".version").read_text().strip()
         (target / ".version").write_text("0.0.24\n")
         out = run("install-skill", "--dir", project)
-        assert "Upgraded blood skill 0.0.24 -> 0.0.25" in out, out
-        assert (target / ".version").read_text().strip() == "0.0.25"
+        assert f"Upgraded blood skill 0.0.24 -> {bundled_version}" in out, out
+        assert (target / ".version").read_text().strip() == bundled_version
 
 
 if __name__ == "__main__":
