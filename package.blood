@@ -1,6 +1,6 @@
 Package {
     name: "themble"
-    version: "0.22.1"
+    version: "0.22.2"
     deps: [
         Dep { name: "regex", source: .Blood },
         Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.4.2" }, allow_ffi: true },
