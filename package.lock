@@ -4,7 +4,7 @@ Lock {
       name: "git.config"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:605c1f19e66b497aed0265e78c966ce176ecb62d7a61b64650867d07958554c6"
       path: "pkg/git/config"
     }
@@ -12,17 +12,17 @@ Lock {
       name: "jsonrpc"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:cb9229022785377d66051cea96c768061b726522b2edb8c54377a18d655b85aa"
       path: "pkg/jsonrpc"
     }
     LockedDep {
       name: "m2v_bd"
       url: "https://github.com/arobida/m2v-bd.git"
-      version: "0.2.0"
-      ref: "refs/tags/v0.2.0"
-      commit: "3f3c2f4bf0d41014a7072a1166bfcd11e8d8586e"
-      hash: "blake3:1414f3695840f867643d0e3045a026f3b89c161a99d5dcd8b84e109ae3f7bd8b"
+      version: "0.2.1"
+      ref: "refs/tags/v0.2.1"
+      commit: "931a90588cea80ed2cb84ecdca688dce0961b68d"
+      hash: "blake3:b37f7ddf23e5f06189ee8491dc764b068ca54f6aa1c03e955ee5ddff77ac4ee2"
       deps: ["regex"]
       caps: [.Env, .Fs, .Process, .Scheduler]
     }
@@ -30,8 +30,8 @@ Lock {
       name: "mcp"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:d6171105c9f840e65074680398f3bc3c23e3b128de9a33ffdaa9d7c4ae728242"
       path: "pkg/mcp"
       deps: ["jsonrpc"]
@@ -40,8 +40,8 @@ Lock {
       name: "mcp.stdio"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:e8bb142ae1190217950bfa05260a4bb37b18569e59ee50c481d3e04c21ce43da"
       path: "pkg/mcp/stdio"
       deps: ["mcp"]
@@ -51,26 +51,26 @@ Lock {
       name: "regex"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
-      hash: "blake3:54204c1c41969a6255752a5650f2aa5bf2733712d3dc6b3936a5636b36481ef9"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:4e403bb44039226f861fe18384b2f20dc3f049853fe9547b1a1c4ae54596886c"
       path: "pkg/regex"
     }
     LockedDep {
       name: "themble_grammars"
       url: "https://github.com/arobida/themble-grammars.git"
-      version: "0.4.1"
-      ref: "refs/tags/v0.4.1"
-      commit: "3f7b2da4b5a7da82d3214fefe256f3e834c779e2"
-      hash: "blake3:12a6ed8d2e146d705c21818c6c69d1140ff06ad77320e119de2a4c041baeea87"
+      version: "0.4.2"
+      ref: "refs/tags/v0.4.2"
+      commit: "1ac0f58f3d7468401e59c8a5d325c3467054cd14"
+      hash: "blake3:21bc2e831dfafe082ef5596b4f12f044ffcb00e91bdda39323a0e741f10cc6ad"
       allow_ffi: true
     }
     LockedDep {
       name: "toml"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:8b3f303c8b4fbc3ea24d7c42f94b2920a6966a402181104258ab8a4759dbf10f"
       path: "pkg/toml"
     }
@@ -78,8 +78,8 @@ Lock {
       name: "walk"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.27"
-      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:41075f68f1def9439e35bf22432bd85d72929512f40332120df19d60df666bd8"
       path: "pkg/walk"
       deps: ["git.config"]

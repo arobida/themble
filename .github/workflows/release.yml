@@ -13,13 +13,13 @@ on:
       tag:
         description: Existing tag to build and upload to its GitHub release
         required: true
-        default: v0.22.0
+        default: v0.22.1
 
 permissions:
   contents: write
 
 env:
-  BLOOD_VERSION: "0.0.27"
+  BLOOD_VERSION: "0.0.28"
 
 jobs:
   installer-test:
@@ -46,10 +46,10 @@ jobs:
         include:
           - os: ubuntu-24.04
             platform: linux-x86_64
-            blood_sha256: cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a
+            blood_sha256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
           - os: ubuntu-24.04-arm
             platform: linux-arm64
-            blood_sha256: ad4bcbe4fe12e65ca046b0d20f3ee0da6071c7149c9a466cf1626da9133971a8
+            blood_sha256: 657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
     runs-on: ${{ matrix.os }}
     env:
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}

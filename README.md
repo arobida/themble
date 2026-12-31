@@ -4,7 +4,7 @@
 
 <div align="center">
 
-<p> <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a> <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-0.0.27-crimson.svg" alt="Blood"></a> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-blue.svg" alt="Platform"> <a href="#benchmarks"><img src="https://img.shields.io/badge/agent%20tokens-up%20to%20--99%25-brightgreen.svg" alt="Token savings"></a> <a href="./README.ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-README.ko.md-blue.svg" alt="한국어"></a> </p>
+<p> <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a> <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-0.0.28-crimson.svg" alt="Blood"></a> <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-blue.svg" alt="Platform"> <a href="#benchmarks"><img src="https://img.shields.io/badge/agent%20tokens-up%20to%20--99%25-brightgreen.svg" alt="Token savings"></a> <a href="./README.ko.md"><img src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-README.ko.md-blue.svg" alt="한국어"></a> </p>
 
 <p> <a href="#quickstart">Quickstart</a> • <a href="#search">Search</a> • <a href="#tree">Tree</a> • <a href="#digest">Digest</a> • <a href="#dependency-graph">Deps / Impact</a> • <a href="#how-it-works">How it works</a> • <a href="#benchmarks">Benchmarks</a> </p>
 
@@ -50,7 +50,7 @@ On first run, the default embedding model `minishlab/blink-code-16M-int8` and sp
 
 ### Build from source
 
-Build with Blood 0.0.27 and Clang 16+:
+Build with Blood 0.0.28 and Clang 16+:
 
 ```bash
 git clone https://github.com/arobida/themble.git && cd themble
@@ -64,8 +64,8 @@ To use themble as a Blood library, add it to your `package.blood`, then run `blo
 
 ```blood
     deps: [
-        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.22.0" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
-        Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.4.1" }, allow_ffi: true }
+        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.22.1" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.4.2" }, allow_ffi: true }
     ]
     grants: [
         Grant { via: ["themble", "m2v_bd"], source: .Git { url: "https://github.com/arobida/m2v-bd.git" }, caps: [.Env, .Fs, .Process, .Scheduler] }
