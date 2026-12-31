@@ -1,0 +1,102 @@
+/// API-surface and documentation sync tests.
+/// Fails `blood test` if CLI commands, flags, MCP tools, or skill docs drift out of sync.
+namespace themble
+
+fn has_semicolon(s: str) -> bool {
+    s.contains(";")
+}
+
+test "cli command enum and docs round-trip with no drift" {
+    let cmds = all_commands()
+    assert cmds.len() == 18
+    for i in 0..cmds.len() {
+        let cmd = cmds[i]
+        let doc = command_doc(cmd)
+        assert parse_command(doc.name) == .Some(cmd)
+        assert !doc.summary.is_empty()
+        assert !doc.description.is_empty()
+        assert !doc.examples.is_empty()
+        assert find_guide_topic(doc.group).is_some()
+        assert !has_semicolon(doc.summary)
+        assert !has_semicolon(doc.description)
+        for note in doc.notes {
+            assert !has_semicolon(note)
+        }
+        // Every non-positional flag/option primary token must appear in synopsis.
+        for p in doc.params {
+            assert !p.description.is_empty()
+            assert !has_semicolon(p.description)
+            if p.kind != "positional" {
+                let first = p.name.split(",")[0].trim()
+                assert doc.synopsis.contains(first)
+            }
+        }
+        // No duplicate commands in all_commands().
+        for j in (i + 1)..cmds.len() {
+            assert cmds[j] != cmd
+        }
+    }
+}
+
+test "mcp tool enum and docs round-trip with no drift" {
+    assert !has_semicolon(mcp_instructions())
+    let tools = all_mcp_tools()
+    assert tools.len() == 2
+    for i in 0..tools.len() {
+        let id = tools[i]
+        let doc = mcp_tool_doc(id)
+        assert parse_mcp_tool(doc.name) == .Some(id)
+        assert !doc.summary.is_empty()
+        assert !doc.description.is_empty()
+        assert !has_semicolon(doc.summary)
+        assert !has_semicolon(doc.description)
+        for p in doc.params {
+            assert !p.name.is_empty()
+            assert !p.description.is_empty()
+            assert !has_semicolon(p.description)
+        }
+        for j in (i + 1)..tools.len() {
+            assert tools[j] != id
+        }
+    }
+}
+
+test "documented search, find-related, pattern, and guide flags match live parsers" {
+    // Every documented flag on `search` is accepted by `search_cli_parse`.
+    assert search_cli_parse([
+        "search", "query", ".", "-k", "5", "--lang", "blood", "--path", "cli",
+        "--outline", "--compact", "--group", "--json", "--strip",
+        "--model", "m", "--include-text-files",
+    ], false).is_some()
+    // Long aliases documented in docs.blood are accepted too.
+    assert search_cli_parse(["search", "query", "--top-k", "5", "--path-filter", "cli"], false).is_some()
+    // Every documented flag on `find-related` is accepted.
+    assert search_cli_parse([
+        "find-related", "docs.blood", "1", ".", "-k", "3", "--json", "--model", "m", "--include-text-files",
+    ], true).is_some()
+    // Every documented flag on `find-pattern` is accepted.
+    assert pattern_args(["find-pattern", "foo($$A)", ".", "--lang", "py", "--compact"]).is_some()
+    // Every documented flag on `guide` is accepted.
+    assert parse_guide_args(["guide", "search", "--json"]).is_some()
+}
+
+test "skill bundle contains every command, mcp tool, and mcp parameter" {
+    let files = bundled_skill_files()
+    let buf = std.bytes.Bytes.new()
+    for f in files {
+        buf.push_str(f.contents)
+        buf.push_str("\n")
+    }
+    let text = buf.into_str() catch { std.Malformed { .. } => "<invalid utf-8>" }
+    for cmd in all_commands() {
+        let doc = command_doc(cmd)
+        assert text.contains("## `themble ${doc.name}`")
+    }
+    for id in all_mcp_tools() {
+        let doc = mcp_tool_doc(id)
+        assert text.contains("### `${doc.name}`")
+        for p in doc.params {
+            assert text.contains("`${p.name}`")
+        }
+    }
+}

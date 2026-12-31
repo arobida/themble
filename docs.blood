@@ -1,0 +1,803 @@
+/// Single source of truth for themble CLI commands, MCP tools, guide topics, and skill docs.
+namespace themble
+
+pub const THEMBLE_VERSION: str = "0.22.3"
+
+@derive(Copy, Eq)
+pub enum CliCommand {
+    Search
+    FindRelated
+    Plan
+    Encode
+    Deps
+    Impact
+    FindPattern
+    Tree
+    FileTypes
+    Digest
+    Mcp
+    Install
+    Uninstall
+    Guide
+    InstallSkill
+    Upgrade
+    Savings
+    Clear
+}
+
+@derive(Copy, Eq)
+pub enum McpToolId {
+    Search
+    FindRelated
+}
+
+pub fn all_commands() -> Vec<CliCommand> {
+    [
+        .Search,
+        .FindRelated,
+        .Plan,
+        .Encode,
+        .Deps,
+        .Impact,
+        .FindPattern,
+        .Tree,
+        .FileTypes,
+        .Digest,
+        .Mcp,
+        .Install,
+        .Uninstall,
+        .Guide,
+        .InstallSkill,
+        .Upgrade,
+        .Savings,
+        .Clear,
+    ]
+}
+
+pub fn all_mcp_tools() -> Vec<McpToolId> {
+    [.Search, .FindRelated]
+}
+
+pub fn parse_command(name: str) -> Option<CliCommand> {
+    match name {
+        "search" => .Some(.Search),
+        "find-related" => .Some(.FindRelated),
+        "plan" => .Some(.Plan),
+        "encode" => .Some(.Encode),
+        "deps" => .Some(.Deps),
+        "impact" => .Some(.Impact),
+        "find-pattern" => .Some(.FindPattern),
+        "tree" => .Some(.Tree),
+        "file-types" => .Some(.FileTypes),
+        "digest" => .Some(.Digest),
+        "mcp" => .Some(.Mcp),
+        "install" => .Some(.Install),
+        "uninstall" => .Some(.Uninstall),
+        "guide" => .Some(.Guide),
+        "install-skill" => .Some(.InstallSkill),
+        "upgrade" => .Some(.Upgrade),
+        "savings" => .Some(.Savings),
+        "clear" => .Some(.Clear),
+        _ => .None,
+    }
+}
+
+pub fn parse_mcp_tool(name: str) -> Option<McpToolId> {
+    match name {
+        "search" => .Some(.Search),
+        "find_related" => .Some(.FindRelated),
+        _ => .None,
+    }
+}
+
+@derive(std.Json)
+pub struct ParamDoc {
+    pub name: str
+    pub kind: str
+    pub value: str
+    pub required: bool
+    pub default_val: str
+    pub description: str
+}
+
+@derive(std.Json)
+pub struct CommandDoc {
+    pub name: str
+    pub group: str
+    pub synopsis: str
+    pub summary: str
+    pub description: str
+    pub params: Vec<ParamDoc>
+    pub examples: Vec<str>
+    pub notes: Vec<str>
+}
+
+@derive(std.Json)
+pub struct McpParamDoc {
+    pub name: str
+    pub json_type: str
+    pub required: bool
+    pub default_val: str
+    pub minimum: Option<u64>
+    pub maximum: Option<u64>
+    pub items_type: str
+    pub enum_values: Vec<str>
+    pub description: str
+}
+
+@derive(std.Json)
+pub struct McpToolDoc {
+    pub name: str
+    pub summary: str
+    pub description: str
+    pub params: Vec<McpParamDoc>
+}
+
+@derive(std.Json)
+pub struct GuideTopic {
+    pub name: str
+    pub title: str
+    pub summary: str
+}
+
+@derive(std.Json)
+pub struct BundledSkillFile {
+    pub path: str
+    pub contents: str
+}
+
+pub fn guide_topics() -> Vec<GuideTopic> {
+    [
+        GuideTopic {
+            name: "overview",
+            title: "Overview",
+            summary: "Core workflow, architecture groups, and command list.",
+        },
+        GuideTopic {
+            name: "search",
+            title: "Search",
+            summary: "Hybrid code search, related chunks, planning, and encoding.",
+        },
+        GuideTopic {
+            name: "graph",
+            title: "Dependency Graph and Patterns",
+            summary: "File imports, impact analysis, and AST pattern search.",
+        },
+        GuideTopic {
+            name: "tree",
+            title: "Codebase Tree and File Types",
+            summary: "Repository structure, symbol outline, and supported languages.",
+        },
+        GuideTopic {
+            name: "digest",
+            title: "Log Digest",
+            summary: "Build, test, and CI log compression.",
+        },
+        GuideTopic {
+            name: "mcp",
+            title: "MCP Server and Agent Setup",
+            summary: "Stdio MCP tools, schemas, and agent registration.",
+        },
+        GuideTopic {
+            name: "setup",
+            title: "Guide, Skill, Cache, and Upgrades",
+            summary: "Self-help, bundled skill installation, savings, cache, and binary upgrades.",
+        },
+        GuideTopic {
+            name: "workflow",
+            title: "Agent Workflow",
+            summary: "Step-by-step rules for agents that read a codebase.",
+        },
+    ]
+}
+
+pub fn mcp_instructions() -> str {
+    "Search any local or remote git repository. Call search once with a focused query. The tool returns file paths and exact line numbers. Open the file at that line. Do not run grep for the same content. Call find_related to locate similar code in the same repository. Pass the root folder as repo for a local project. Pass an explicit https:// URL for a remote project. Never guess a URL."
+}
+
+pub fn mcp_tool_doc(id: McpToolId) -> McpToolDoc {
+    match id {
+        .Search => McpToolDoc {
+            name: "search",
+            summary: "Find code by what it does or by symbol name.",
+            description: "Search a local folder or remote git URL with hybrid sparse and dense retrieval. Return file paths, line ranges, and matching code.",
+            params: [
+                McpParamDoc {
+                    name: "query",
+                    json_type: "string",
+                    required: true,
+                    default_val: "",
+                    minimum: .None,
+                    maximum: .None,
+                    items_type: "",
+                    enum_values: [],
+                    description: "Describe what the code does, or give a symbol name.",
+                },
+                McpParamDoc {
+                    name: "repo",
+                    json_type: "string",
+                    required: false,
+                    default_val: ".",
+                    minimum: .None,
+                    maximum: .None,
+                    items_type: "",
+                    enum_values: [],
+                    description: "Local folder path, or https:// or http:// git URL. Defaults to the server working folder.",
+                },
+                McpParamDoc {
+                    name: "top_k",
+                    json_type: "integer",
+                    required: false,
+                    default_val: "10",
+                    minimum: .Some(1),
+                    maximum: .Some(100),
+                    items_type: "",
+                    enum_values: [],
+                    description: "Maximum number of results to return, from 1 to 100. Defaults to 10.",
+                },
+                McpParamDoc {
+                    name: "lang",
+                    json_type: "array",
+                    required: false,
+                    default_val: "[]",
+                    minimum: .None,
+                    maximum: .None,
+                    items_type: "string",
+                    enum_values: [],
+                    description: "Filter results to these language names or file extensions.",
+                },
+                McpParamDoc {
+                    name: "path",
+                    json_type: "array",
+                    required: false,
+                    default_val: "[]",
+                    minimum: .None,
+                    maximum: .None,
+                    items_type: "string",
+                    enum_values: [],
+                    description: "Filter results to these relative files or folders inside the repository.",
+                },
+                McpParamDoc {
+                    name: "format",
+                    json_type: "string",
+                    required: false,
+                    default_val: "compact",
+                    minimum: .None,
+                    maximum: .None,
+                    items_type: "",
+                    enum_values: ["compact", "outline", "group", "full"],
+                    description: "Output mode. Use compact for matching lines, outline for one signature per chunk, group for folder grouping, or full for chunk code.",
+                },
+                McpParamDoc {
+                    name: "include_text_files",
+                    json_type: "boolean",
+                    required: false,
+                    default_val: "false",
+                    minimum: .None,
+                    maximum: .None,
+                    items_type: "",
+                    enum_values: [],
+                    description: "Set true to include documentation and text files. Defaults to false.",
+                },
+            ],
+        },
+        .FindRelated => McpToolDoc {
+            name: "find_related",
+            summary: "Find code similar to a file location.",
+            description: "Find chunks in the same repository that match the chunk at a given file path and line number.",
+            params: [
+                McpParamDoc {
+                    name: "file_path",
+                    json_type: "string",
+                    required: true,
+                    default_val: "",
+                    minimum: .None,
+                    maximum: .None,
+                    items_type: "",
+                    enum_values: [],
+                    description: "Relative file path from a search result.",
+                },
+                McpParamDoc {
+                    name: "line",
+                    json_type: "integer",
+                    required: true,
+                    default_val: "",
+                    minimum: .Some(1),
+                    maximum: .None,
+                    items_type: "",
+                    enum_values: [],
+                    description: "1-based line number in that file.",
+                },
+                McpParamDoc {
+                    name: "repo",
+                    json_type: "string",
+                    required: false,
+                    default_val: ".",
+                    minimum: .None,
+                    maximum: .None,
+                    items_type: "",
+                    enum_values: [],
+                    description: "Local folder path or git URL for the repository. Defaults to the server working folder.",
+                },
+                McpParamDoc {
+                    name: "top_k",
+                    json_type: "integer",
+                    required: false,
+                    default_val: "10",
+                    minimum: .Some(1),
+                    maximum: .Some(100),
+                    items_type: "",
+                    enum_values: [],
+                    description: "Maximum number of results to return, from 1 to 100. Defaults to 10.",
+                },
+                McpParamDoc {
+                    name: "include_text_files",
+                    json_type: "boolean",
+                    required: false,
+                    default_val: "false",
+                    minimum: .None,
+                    maximum: .None,
+                    items_type: "",
+                    enum_values: [],
+                    description: "Set true if the original search included text files. Defaults to false.",
+                },
+            ],
+        },
+    }
+}
+
+pub fn mcp_tool_docs() -> Vec<McpToolDoc> {
+    [mcp_tool_doc(id) for id in all_mcp_tools()]
+}
+
+fn push_json_str(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte(34)
+    for b in std.bytes.of_str(s) {
+        if b == 34 { out.push_str("\\\"") }
+        else if b == 92 { out.push_str("\\\\") }
+        else if b == 10 { out.push_str("\\n") }
+        else if b == 13 { out.push_str("\\r") }
+        else if b == 9 { out.push_str("\\t") }
+        else { out.push_byte(b) }
+    }
+    out.push_byte(34)
+}
+
+/// Build the JSON Schema object for an MCP tool directly from its McpToolDoc.
+pub fn mcp_tool_schema_json(tool: McpToolDoc) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"type\":\"object\",\"additionalProperties\":false,\"required\":[")
+    let req_n: u64 = 0
+    for p in tool.params {
+        if !p.required { continue }
+        if req_n > 0 { out.push_str(",") }
+        push_json_str(mut out, p.name)
+        req_n += 1
+    }
+    out.push_str("],\"properties\":{")
+    for i in 0..tool.params.len() {
+        let p = tool.params[i]
+        if i > 0 { out.push_str(",") }
+        push_json_str(mut out, p.name)
+        out.push_str(":{\"type\":")
+        push_json_str(mut out, p.json_type)
+        if p.minimum is .Some(m) { out.push_str(",\"minimum\":$m") }
+        if p.maximum is .Some(m) { out.push_str(",\"maximum\":$m") }
+        if !p.items_type.is_empty() {
+            out.push_str(",\"items\":{\"type\":")
+            push_json_str(mut out, p.items_type)
+            out.push_str("}")
+        }
+        if !p.enum_values.is_empty() {
+            out.push_str(",\"enum\":[")
+            for j in 0..p.enum_values.len() {
+                if j > 0 { out.push_str(",") }
+                push_json_str(mut out, p.enum_values[j])
+            }
+            out.push_str("]")
+        }
+        out.push_str(",\"description\":")
+        push_json_str(mut out, p.description)
+        out.push_str("}")
+    }
+    out.push_str("}}")
+    out.into_str() catch { std.Malformed { .. } => "{}" }
+}
+
+pub fn command_doc(cmd: CliCommand) -> CommandDoc {
+    match cmd {
+        .Search => CommandDoc {
+            name: "search",
+            group: "search",
+            synopsis: "QUERY [PATH] [-k N] [--lang LANG] [--path FILES] [--compact|--outline|--group|--json] [--strip] [--model MODEL] [--include-text-files]",
+            summary: "Find code chunks by behavior or symbol name.",
+            description: "Search a local folder or remote git URL with hybrid sparse and dense retrieval. Return ranked file paths, line ranges, and matching lines.",
+            params: [
+                ParamDoc { name: "QUERY", kind: "positional", value: "QUERY", required: true, default_val: "", description: "Describe what the code does, or give a symbol name." },
+                ParamDoc { name: "PATH", kind: "positional", value: "PATH", required: false, default_val: ".", description: "Local folder path or remote git URL to search." },
+                ParamDoc { name: "-k, --top-k", kind: "option", value: "N", required: false, default_val: "10", description: "Set the maximum number of results to return." },
+                ParamDoc { name: "--lang", kind: "option", value: "LANG", required: false, default_val: "", description: "Filter results to comma-separated language names or file extensions." },
+                ParamDoc { name: "--path, --path-filter", kind: "option", value: "FILES", required: false, default_val: "", description: "Filter results to comma-separated relative files or folders." },
+                ParamDoc { name: "--outline", kind: "flag", value: "", required: false, default_val: "false", description: "Print one signature line per chunk for a fast structural scan." },
+                ParamDoc { name: "--compact", kind: "flag", value: "", required: false, default_val: "false", description: "Print score, file path, and every matching line." },
+                ParamDoc { name: "--group", kind: "flag", value: "", required: false, default_val: "false", description: "Group results by folder and cap match lines at 3 per chunk." },
+                ParamDoc { name: "--json", kind: "flag", value: "", required: false, default_val: "false", description: "Print results as JSON with full chunk content." },
+                ParamDoc { name: "--strip", kind: "flag", value: "", required: false, default_val: "false", description: "Remove comments from chunk bodies in full or JSON output." },
+                ParamDoc { name: "--model", kind: "option", value: "MODEL", required: false, default_val: "minishlab/blink-code-16M-int8", description: "Override the dense embedding model with a Hugging Face repo or local path." },
+                ParamDoc { name: "--include-text-files", kind: "flag", value: "", required: false, default_val: "false", description: "Include markdown, JSON, TOML, YAML, and other text files." },
+            ],
+            examples: [
+                "themble search \"authentication flow\" . --outline",
+                "themble search \"parse_config\" . --compact --lang py,rs --path src",
+                "themble search \"deployment guide\" . --include-text-files --group",
+                "themble search \"save model\" https://github.com/MinishLab/model2vec --outline",
+            ],
+            notes: [
+                "Start with --outline to scan signatures. Narrow with --compact or --path.",
+                "THEMBLE_MODEL_PATH overrides --model. THEMBLE_SPARSE_MODEL_PATH overrides minishlab/shimmer.",
+                "The first run indexes the repository and caches vectors on disk.",
+            ],
+        },
+        .FindRelated => CommandDoc {
+            name: "find-related",
+            group: "search",
+            synopsis: "FILE LINE [PATH] [-k N] [--json] [--model MODEL] [--include-text-files]",
+            summary: "Find code chunks similar to a file location.",
+            description: "Locate chunks in the same repository that are semantically close to the chunk at FILE and LINE.",
+            params: [
+                ParamDoc { name: "FILE", kind: "positional", value: "FILE", required: true, default_val: "", description: "Relative file path from a search result." },
+                ParamDoc { name: "LINE", kind: "positional", value: "LINE", required: true, default_val: "", description: "1-based line number inside FILE." },
+                ParamDoc { name: "PATH", kind: "positional", value: "PATH", required: false, default_val: ".", description: "Local folder path or remote git URL to search." },
+                ParamDoc { name: "-k, --top-k", kind: "option", value: "N", required: false, default_val: "10", description: "Set the maximum number of related chunks to return." },
+                ParamDoc { name: "--json", kind: "flag", value: "", required: false, default_val: "false", description: "Print related chunks as JSON." },
+                ParamDoc { name: "--model", kind: "option", value: "MODEL", required: false, default_val: "minishlab/blink-code-16M-int8", description: "Override the dense embedding model." },
+                ParamDoc { name: "--include-text-files", kind: "flag", value: "", required: false, default_val: "false", description: "Include documentation and text files in the index." },
+            ],
+            examples: [
+                "themble find-related src/auth.py 42 .",
+                "themble find-related src/auth.py 42 . -k 5 --json",
+            ],
+            notes: [
+                "Use a file and line returned by search.",
+            ],
+        },
+        .Plan => CommandDoc {
+            name: "plan",
+            group: "search",
+            synopsis: "TASK [PATH] [-k N] [--json] [--model MODEL] [--include-text-files]",
+            summary: "Suggest search, deps, and impact commands for a task.",
+            description: "Run a quick search for TASK and print a recommended sequence of follow-up commands.",
+            params: [
+                ParamDoc { name: "TASK", kind: "positional", value: "TASK", required: true, default_val: "", description: "Short description of the task or bug to investigate." },
+                ParamDoc { name: "PATH", kind: "positional", value: "PATH", required: false, default_val: ".", description: "Local folder path or remote git URL." },
+                ParamDoc { name: "-k, --top-k", kind: "option", value: "N", required: false, default_val: "5", description: "Set how many candidate chunks to inspect." },
+                ParamDoc { name: "--json", kind: "flag", value: "", required: false, default_val: "false", description: "Print the plan as JSON." },
+                ParamDoc { name: "--model", kind: "option", value: "MODEL", required: false, default_val: "minishlab/blink-code-16M-int8", description: "Override the dense embedding model." },
+                ParamDoc { name: "--include-text-files", kind: "flag", value: "", required: false, default_val: "false", description: "Include documentation and text files." },
+            ],
+            examples: [
+                "themble plan \"fix token refresh race\" . -k 5",
+            ],
+            notes: [
+                "Treat plan results as leads, not facts. Skip plan when you already know the symbol name.",
+            ],
+        },
+        .Encode => CommandDoc {
+            name: "encode",
+            group: "search",
+            synopsis: "[TEXT] [--file FILE] [--model MODEL]",
+            summary: "Encode text into a dense embedding vector as JSON.",
+            description: "Compute a static embedding vector for TEXT, a file, or standard input. Print the vector as JSON.",
+            params: [
+                ParamDoc { name: "TEXT", kind: "positional", value: "TEXT", required: false, default_val: "", description: "Inline text to encode. Reads stdin when you omit TEXT and --file." },
+                ParamDoc { name: "--file", kind: "option", value: "FILE", required: false, default_val: "", description: "Read input text from FILE." },
+                ParamDoc { name: "--model", kind: "option", value: "MODEL", required: false, default_val: "minishlab/blink-code-16M-int8", description: "Override the dense embedding model." },
+            ],
+            examples: [
+                "themble encode \"parse configuration\"",
+                "themble encode --file notes.txt",
+            ],
+            notes: [],
+        },
+        .Deps => CommandDoc {
+            name: "deps",
+            group: "graph",
+            synopsis: "FILE [PATH] [--tree|--json|--dot] [--max-depth N]",
+            summary: "Show what a file imports and defines.",
+            description: "Inspect outbound dependency edges from FILE inside PATH. Runs locally without embedding models.",
+            params: [
+                ParamDoc { name: "FILE", kind: "positional", value: "FILE", required: true, default_val: "", description: "Relative file path inside the repository." },
+                ParamDoc { name: "PATH", kind: "positional", value: "PATH", required: false, default_val: ".", description: "Local folder path or remote git URL." },
+                ParamDoc { name: "--tree", kind: "flag", value: "", required: false, default_val: "false", description: "Print a cycle-aware ASCII dependency tree." },
+                ParamDoc { name: "--json", kind: "flag", value: "", required: false, default_val: "false", description: "Print dependency edges as JSON." },
+                ParamDoc { name: "--dot", kind: "flag", value: "", required: false, default_val: "false", description: "Print a Graphviz DOT graph." },
+                ParamDoc { name: "--max-depth", kind: "option", value: "N", required: false, default_val: "", description: "Limit tree traversal depth to N levels." },
+            ],
+            examples: [
+                "themble deps src/auth.py .",
+                "themble deps src/auth.py . --tree --max-depth 3",
+            ],
+            notes: [
+                "Needs no embedding models.",
+            ],
+        },
+        .Impact => CommandDoc {
+            name: "impact",
+            group: "graph",
+            synopsis: "FILE [PATH] [--tree|--json|--dot] [--max-depth N]",
+            summary: "Show which files depend on a file.",
+            description: "Inspect inbound dependency edges to FILE inside PATH. Use this before editing shared code.",
+            params: [
+                ParamDoc { name: "FILE", kind: "positional", value: "FILE", required: true, default_val: "", description: "Relative file path inside the repository." },
+                ParamDoc { name: "PATH", kind: "positional", value: "PATH", required: false, default_val: ".", description: "Local folder path or remote git URL." },
+                ParamDoc { name: "--tree", kind: "flag", value: "", required: false, default_val: "false", description: "Print a cycle-aware ASCII reverse dependency tree." },
+                ParamDoc { name: "--json", kind: "flag", value: "", required: false, default_val: "false", description: "Print dependent files as JSON." },
+                ParamDoc { name: "--dot", kind: "flag", value: "", required: false, default_val: "false", description: "Print a Graphviz DOT graph." },
+                ParamDoc { name: "--max-depth", kind: "option", value: "N", required: false, default_val: "", description: "Limit tree traversal depth to N levels." },
+            ],
+            examples: [
+                "themble impact src/auth.py . --tree",
+                "themble impact src/auth.py . --json",
+            ],
+            notes: [
+                "Needs no embedding models.",
+            ],
+        },
+        .FindPattern => CommandDoc {
+            name: "find-pattern",
+            group: "graph",
+            synopsis: "PATTERN [PATH] [--lang LANGUAGE] [--compact]",
+            summary: "Run a structural AST pattern search via ast-grep.",
+            description: "Pass PATTERN to an external ast-grep binary on PATH and print matching syntax nodes.",
+            params: [
+                ParamDoc { name: "PATTERN", kind: "positional", value: "PATTERN", required: true, default_val: "", description: "ast-grep structural pattern with metavariables such as $$A." },
+                ParamDoc { name: "PATH", kind: "positional", value: "PATH", required: false, default_val: ".", description: "Local folder path or file to scan." },
+                ParamDoc { name: "--lang", kind: "option", value: "LANGUAGE", required: false, default_val: "", description: "Specify the ast-grep target language." },
+                ParamDoc { name: "--compact", kind: "flag", value: "", required: false, default_val: "false", description: "Print one JSON match object per line." },
+            ],
+            examples: [
+                "themble find-pattern 'fetch($$URL)' . --lang ts --compact",
+            ],
+            notes: [
+                "Requires an ast-grep binary on PATH.",
+            ],
+        },
+        .Tree => CommandDoc {
+            name: "tree",
+            group: "tree",
+            synopsis: "[PATH] [-d] [--max-depth N] [--symbols] [--lang LANG] [--include-text-files]",
+            summary: "Print a compact repository tree with optional symbols.",
+            description: "Map an unfamiliar repository instead of running ls -R. Respects .gitignore and needs no embedding models.",
+            params: [
+                ParamDoc { name: "PATH", kind: "positional", value: "PATH", required: false, default_val: ".", description: "Local folder path or remote git URL." },
+                ParamDoc { name: "-d, --dirs-only", kind: "flag", value: "", required: false, default_val: "false", description: "Print directories only." },
+                ParamDoc { name: "--max-depth", kind: "option", value: "N", required: false, default_val: "", description: "Stop printing below directory depth N." },
+                ParamDoc { name: "--symbols", kind: "flag", value: "", required: false, default_val: "false", description: "Include top-level functions, types, and classes under each file." },
+                ParamDoc { name: "--lang", kind: "option", value: "LANG", required: false, default_val: "", description: "Filter files to comma-separated language names or extensions." },
+                ParamDoc { name: "--include-text-files", kind: "flag", value: "", required: false, default_val: "false", description: "Include markdown, JSON, TOML, YAML, and other text files." },
+            ],
+            examples: [
+                "themble tree . --symbols",
+                "themble tree . -d --max-depth 2",
+                "themble tree . --symbols --lang blood,py",
+            ],
+            notes: [
+                "Needs no embedding models.",
+            ],
+        },
+        .FileTypes => CommandDoc {
+            name: "file-types",
+            group: "tree",
+            synopsis: "[--content code docs config all ...]",
+            summary: "List file extensions indexed by themble.",
+            description: "Print the supported languages and file extensions grouped by content category.",
+            params: [
+                ParamDoc { name: "--content", kind: "option", value: "CATEGORY...", required: false, default_val: "code", description: "Select one or more categories: code, docs, config, or all." },
+            ],
+            examples: [
+                "themble file-types",
+                "themble file-types --content code docs config",
+            ],
+            notes: [],
+        },
+        .Digest => CommandDoc {
+            name: "digest",
+            group: "digest",
+            synopsis: "[FILE] [--format auto|cargo|pnpm|tsc|pytest|ci|go|gradle|ruff|mypy|compiler] [--show-format]",
+            summary: "Compress verbose build, test, and CI logs.",
+            description: "Read a log from FILE or standard input, remove repetitive noise, and keep errors, warnings, and summary lines.",
+            params: [
+                ParamDoc { name: "FILE", kind: "positional", value: "FILE", required: false, default_val: "-", description: "Log file path. Reads stdin when omitted or set to -." },
+                ParamDoc { name: "--format", kind: "option", value: "FORMAT", required: false, default_val: "auto", description: "Select a parser: auto, cargo, pnpm, tsc, pytest, ci, go, gradle, ruff, mypy, or compiler." },
+                ParamDoc { name: "--show-format", kind: "flag", value: "", required: false, default_val: "false", description: "Print the detected format name before the compressed output." },
+            ],
+            examples: [
+                "cargo test 2>&1 | themble digest",
+                "gh run view 12345 --log-failed | themble digest --show-format",
+                "themble digest build.log --format compiler",
+            ],
+            notes: [
+                "pnpm also handles npm, yarn, and bun logs. compiler handles clang, gcc, cmake, make, and swiftc.",
+            ],
+        },
+        .Mcp => CommandDoc {
+            name: "mcp",
+            group: "mcp",
+            synopsis: "",
+            summary: "Start the stdio Model Context Protocol server.",
+            description: "Serve the search and find_related tools over JSON-RPC on stdin and stdout for AI agents.",
+            params: [],
+            examples: [
+                "themble mcp",
+            ],
+            notes: [
+                "Exposes read-only tools: search and find_related.",
+                "Clones remote https:// git URLs with GIT_TERMINAL_PROMPT=0 and cleans temporary directories on exit.",
+            ],
+        },
+        .Install => CommandDoc {
+            name: "install",
+            group: "mcp",
+            synopsis: "[AGENT...|all] [--command THEMBLE]",
+            summary: "Register themble MCP in supported AI coding agents.",
+            description: "Update MCP configuration files for one or more agents and save a .themble-backup file before editing.",
+            params: [
+                ParamDoc { name: "AGENT...", kind: "positional", value: "AGENT", required: false, default_val: "detected", description: "Agent names to configure, or all. Defaults to installed agents." },
+                ParamDoc { name: "--command", kind: "option", value: "THEMBLE", required: false, default_val: "themble", description: "Set the executable path written into the agent MCP config." },
+            ],
+            examples: [
+                "themble install",
+                "themble install claude-code cursor --command /usr/local/bin/themble",
+            ],
+            notes: [
+                "Modifies MCP settings only. Never edits CLAUDE.md or agent prompt files.",
+            ],
+        },
+        .Uninstall => CommandDoc {
+            name: "uninstall",
+            group: "mcp",
+            synopsis: "[AGENT...|all]",
+            summary: "Remove themble MCP from supported AI coding agents.",
+            description: "Remove the themble MCP entry from agent configuration files.",
+            params: [
+                ParamDoc { name: "AGENT...", kind: "positional", value: "AGENT", required: false, default_val: "detected", description: "Agent names to update, or all." },
+            ],
+            examples: [
+                "themble uninstall",
+                "themble uninstall claude-code",
+            ],
+            notes: [],
+        },
+        .Guide => CommandDoc {
+            name: "guide",
+            group: "setup",
+            synopsis: "[TOPIC|COMMAND|list] [--json]",
+            summary: "Print human and agent documentation for themble.",
+            description: "Show the overview, list all topics and commands, or print detailed usage for a topic or command. Pass --json for machine-readable output.",
+            params: [
+                ParamDoc { name: "TOPIC|COMMAND", kind: "positional", value: "NAME", required: false, default_val: "overview", description: "Topic name, command name, or list. Defaults to overview." },
+                ParamDoc { name: "--json", kind: "flag", value: "", required: false, default_val: "false", description: "Emit structured JSON for agents and code-mode tools." },
+            ],
+            examples: [
+                "themble guide",
+                "themble guide list",
+                "themble guide search",
+                "themble guide mcp --json",
+            ],
+            notes: [
+                "All descriptions come from the same catalog as CLI help, MCP schemas, and install-skill.",
+            ],
+        },
+        .InstallSkill => CommandDoc {
+            name: "install-skill",
+            group: "setup",
+            synopsis: "[themble] [--dir DIR] [--global] [--check] [--force]",
+            summary: "Install the bundled themble agent skill.",
+            description: "Write the bundled themble skill index and reference files into .agents/skills/themble and .claude/skills/themble.",
+            params: [
+                ParamDoc { name: "themble", kind: "positional", value: "SKILL", required: false, default_val: "themble", description: "Optional skill name. The CLI bundles only themble." },
+                ParamDoc { name: "--dir", kind: "option", value: "DIR", required: false, default_val: ".", description: "Install under DIR instead of the current working folder." },
+                ParamDoc { name: "--global", kind: "flag", value: "", required: false, default_val: "false", description: "Install under HOME (~/.agents/skills/themble and ~/.claude/skills/themble)." },
+                ParamDoc { name: "--check", kind: "flag", value: "", required: false, default_val: "false", description: "Check if the skill is missing or outdated. Exit 1 when install-skill has work to do." },
+                ParamDoc { name: "--force", kind: "flag", value: "", required: false, default_val: "false", description: "Replace an existing current or newer skill." },
+            ],
+            examples: [
+                "themble install-skill --global",
+                "themble install-skill --global --check",
+                "themble install-skill --dir ./my-repo",
+            ],
+            notes: [
+                "Upgrades an older installed skill automatically and leaves a newer skill alone unless you pass --force.",
+            ],
+        },
+        .Upgrade => CommandDoc {
+            name: "upgrade",
+            group: "setup",
+            synopsis: "[--check] [--version VERSION] [--bin-dir DIR] [--force] [--repo OWNER/REPO]",
+            summary: "Upgrade the themble binary from GitHub Releases.",
+            description: "Download install.sh, check its SHA-256 checksum, and install or check the target release archive.",
+            params: [
+                ParamDoc { name: "--check", kind: "flag", value: "", required: false, default_val: "false", description: "Check for a newer release without installing." },
+                ParamDoc { name: "--version", kind: "option", value: "VERSION", required: false, default_val: "latest", description: "Pin a specific release version such as 0.22.3." },
+                ParamDoc { name: "--bin-dir", kind: "option", value: "DIR", required: false, default_val: "", description: "Install the binary into DIR instead of the current binary folder." },
+                ParamDoc { name: "--force", kind: "flag", value: "", required: false, default_val: "false", description: "Reinstall even when the target version is already installed." },
+                ParamDoc { name: "--repo", kind: "option", value: "OWNER/REPO", required: false, default_val: "arobida/themble", description: "Override the GitHub release repository." },
+            ],
+            examples: [
+                "themble upgrade --check",
+                "themble upgrade",
+                "themble upgrade --version 0.22.3 --bin-dir ~/.local/bin",
+            ],
+            notes: [],
+        },
+        .Savings => CommandDoc {
+            name: "savings",
+            group: "setup",
+            synopsis: "[--verbose]",
+            summary: "Report cumulative token savings recorded by themble.",
+            description: "Read local token-savings telemetry and print the total tokens saved.",
+            params: [
+                ParamDoc { name: "--verbose", kind: "flag", value: "", required: false, default_val: "false", description: "Print per-command token savings breakdown." },
+            ],
+            examples: [
+                "themble savings",
+                "themble savings --verbose",
+            ],
+            notes: [],
+        },
+        .Clear => CommandDoc {
+            name: "clear",
+            group: "setup",
+            synopsis: "index|savings|all",
+            summary: "Remove cached indexes or savings logs.",
+            description: "Delete local cache data under THEMBLE_CACHE_DIR or the default user cache directory.",
+            params: [
+                ParamDoc { name: "TARGET", kind: "positional", value: "index|savings|all", required: true, default_val: "", description: "Select index, savings, or all." },
+            ],
+            examples: [
+                "themble clear index",
+                "themble clear all",
+            ],
+            notes: [
+                "clear orphans is not supported because hashed roots store no reverse metadata.",
+            ],
+        },
+    }
+}
+
+pub fn command_docs() -> Vec<CommandDoc> {
+    [command_doc(cmd) for cmd in all_commands()]
+}
+
+pub fn find_command_doc(name: str) -> Option<CommandDoc> {
+    if parse_command(name) is .Some(cmd) { return .Some(command_doc(cmd)) }
+    .None
+}
+
+pub fn commands_in_group(group: str) -> Vec<CommandDoc> {
+    let out: Vec<CommandDoc> = []
+    for doc in command_docs() {
+        if doc.group == group { out.push(doc.clone()) }
+    }
+    out
+}
+
+pub fn find_guide_topic(name: str) -> Option<GuideTopic> {
+    for topic in guide_topics() {
+        if topic.name == name { return .Some(topic.clone()) }
+    }
+    .None
+}
+
+pub fn workflow_steps() -> Vec<str> {
+    [
+        "Map an unfamiliar repository first with `themble tree . --symbols`.",
+        "Search in two passes. Run `themble search \"<query>\" . --outline` first, then narrow with `--compact` or `--path`.",
+        "Add `--include-text-files` when searching markdown, JSON, TOML, or YAML files.",
+        "Open the exact file and line range returned by `themble`. Do not run `grep` for the same content.",
+        "Run `themble deps <file>` and `themble impact <file>` before editing shared code.",
+        "Pipe noisy compiler, test, or CI logs through `themble digest` before reading them.",
+        "Run `themble` once per repository. Pass an explicit `https://` git URL for remote repositories.",
+        "Use literal text search only when you must find every exact occurrence of an identifier.",
+    ]
+}

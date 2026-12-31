@@ -31,10 +31,10 @@ themble upgrade --check  # check without installing
 
 Use `--bin-dir DIR` to choose another target, `--version VERSION` to pin a release, or `--force` to reinstall. `themble upgrade` accepts the same options and downloads the same verified installer.
 
-The CLI also carries the bundled Blood agent skill. Install it in the current project, or in your home directory with `--global`:
+The CLI also carries the bundled `themble` agent skill. Install it in the current project, or in your home directory with `--global`:
 
 ```bash
-themble install-skill          # write .agents/skills/blood and .claude/skills/blood
+themble install-skill          # write .agents/skills/themble and .claude/skills/themble
 themble install-skill --check  # report a missing or older skill; exit 1 if work is needed
 themble install-skill --force  # replace an existing skill
 ```
@@ -43,7 +43,7 @@ themble install-skill --force  # replace an existing skill
 
 ```bash
 curl -fsSL https://github.com/arobida/themble/releases/latest/download/install.sh -o install.sh
-sh install.sh --bin-dir ~/.local/bin --version 0.22.2
+sh install.sh --bin-dir ~/.local/bin --version 0.22.3
 ```
 
 On first run, the default embedding model `minishlab/blink-code-16M-int8` and sparse model `minishlab/shimmer` are downloaded from HuggingFace via `curl`.
@@ -64,7 +64,7 @@ To use themble as a Blood library, add it to your `package.blood`, then run `blo
 
 ```blood
     deps: [
-        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.22.2" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "themble", source: .Git { url: "https://github.com/arobida/themble.git", tag: "v0.22.3" }, caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "themble_grammars", source: .Git { url: "https://github.com/arobida/themble-grammars.git", tag: "v0.4.2" }, allow_ffi: true }
     ]
     grants: [

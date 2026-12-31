@@ -1,39 +1,34 @@
 namespace themble
 
 fn usage_for(command: str) -> Option<str> {
-    match command {
-        "search" => .Some("QUERY [PATH] [-k N] [--lang LANG] [--path FILES] [--compact|--outline|--group|--json] [--strip] [--model MODEL] [--include-text-files]"),
-        "find-related" => .Some("FILE LINE [PATH] [-k N] [--json] [--model MODEL] [--include-text-files]"),
-        "deps" => .Some("FILE [PATH] [--tree|--json|--dot] [--max-depth N]"),
-        "impact" => .Some("FILE [PATH] [--tree|--json|--dot] [--max-depth N]"),
-        "find-pattern" => .Some("PATTERN [PATH] [--lang LANGUAGE] [--compact]"),
-        "plan" => .Some("TASK [PATH] [-k N] [--json] [--model MODEL] [--include-text-files]"),
-        "savings" => .Some("[--verbose]"),
-        "file-types" => .Some("[--content code docs config all ...]"),
-        "clear" => .Some("index|savings|all (orphans unsupported: hashed roots have no reverse metadata)"),
-        "tree" => .Some("[PATH] [-d] [--max-depth N] [--symbols] [--lang LANG] [--include-text-files]"),
-        "encode" => .Some("[TEXT] [--file FILE] [--model MODEL]"),
-        "digest" => .Some("[FILE] [--format auto|cargo|pnpm|tsc|pytest|ci|go|gradle|ruff|mypy|compiler] [--show-format]"),
-        "mcp" => .Some(""),
-        "install" => .Some("[AGENT...|all] [--command THEMBLE]"),
-        "uninstall" => .Some("[AGENT...|all]"),
-        "install-skill" => .Some("[blood] [--dir DIR] [--global] [--check] [--force]"),
-        "upgrade" => .Some("[--check] [--version VERSION] [--bin-dir DIR] [--force] [--repo OWNER/REPO]"),
-        _ => .None,
+    if find_command_doc(command) is .Some(doc) {
+        return .Some(doc.synopsis)
     }
+    .None
 }
 
 fn cli_help(command: str) -> u8 needs { std.sys.Stdio } {
     let out = std.bytes.Bytes.new()
     if command == "" {
         out.push_str("Usage: themble <COMMAND>\n\n")
-        for name in ["search", "find-related", "deps", "impact", "find-pattern", "plan", "savings", "file-types", "clear", "tree", "encode", "digest", "mcp", "install", "uninstall", "install-skill", "upgrade"] {
-            if usage_for(name) is .Some(args) { out.push_str("  $name $args\n") }
+        for doc in command_docs() {
+            if doc.synopsis.is_empty() {
+                out.push_str("  ${doc.name}\n")
+            } else {
+                out.push_str("  ${doc.name} ${doc.synopsis}\n")
+            }
         }
+        out.push_str("\nRun `themble guide [TOPIC|COMMAND|list]` for full human and agent documentation.\n")
     } else if command == "--version" || command == "-V" {
-        out.push_str("themble 0.22.2 (Blood)\n")
-    } else if usage_for(command) is .Some(args) {
-        out.push_str("Usage: themble $command $args\n")
+        out.push_str("themble $THEMBLE_VERSION (Blood)\n")
+    } else if find_command_doc(command) is .Some(doc) {
+        if doc.synopsis.is_empty() {
+            out.push_str("Usage: themble ${doc.name}\n")
+        } else {
+            out.push_str("Usage: themble ${doc.name} ${doc.synopsis}\n")
+        }
+        out.push_str("\n${doc.summary}\n")
+        out.push_str("Run `themble guide ${doc.name}` for full parameters, flags, and examples.\n")
     } else {
         std.sys.Stdio.eprintln("Unknown command: $command. Run themble --help.")
         return 2

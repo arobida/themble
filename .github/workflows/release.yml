@@ -26,8 +26,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Check generated skill bundle
-        run: python3 tools/gen_skill_bundle.py --check
       - name: Test installer
         run: |
           sudo apt-get update

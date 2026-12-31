@@ -20,6 +20,11 @@ def run(*args, stdin=None):
 def check(root):
     assert "Usage: themble upgrade" in run("help", "upgrade")
     assert "Usage: themble install-skill" in run("help", "install-skill")
+    assert "Usage: themble guide" in run("help", "guide")
+    assert "Architecture groups" in run("guide")
+    assert "search" in run("guide", "list")
+    guide_json = json.loads(run("guide", "mcp", "--json"))
+    assert len(guide_json["mcp_tools"]) == 2, guide_json
     subprocess.run(["git", "init", "-q", root], check=True)
     (root / ".gitignore").write_text("ignored.py\n")
     (root / "ignored.py").write_text("def hidden(): pass\n")
@@ -52,7 +57,6 @@ def check(root):
     assert isinstance(json.loads(run("plan", "load config", root, "--json")), dict)
     assert run("savings", "--verbose").strip()
 
-    source = Path(__file__).resolve().parents[1] / ".agents" / "skills" / "blood"
     with tempfile.TemporaryDirectory() as skill_tmp:
         project = Path(skill_tmp) / "project"
         project.mkdir()
@@ -62,22 +66,30 @@ def check(root):
         )
         assert missing.returncode == 1, missing
         out = run("install-skill", "--dir", project)
-        assert "Installed blood skill" in out, out
+        assert "Installed themble skill" in out, out
+        expected_files = [
+            "SKILL.md",
+            ".version",
+            "references/search.md",
+            "references/graph.md",
+            "references/tree.md",
+            "references/digest.md",
+            "references/mcp.md",
+            "references/setup.md",
+        ]
         for target in [
-            project / ".agents" / "skills" / "blood",
-            project / ".claude" / "skills" / "blood",
+            project / ".agents" / "skills" / "themble",
+            project / ".claude" / "skills" / "themble",
         ]:
-            for source_file in source.rglob("*"):
-                if source_file.is_file():
-                    rel = source_file.relative_to(source)
-                    assert (target / rel).read_bytes() == source_file.read_bytes(), rel
+            for rel in expected_files:
+                assert (target / rel).is_file(), rel
         out = run("install-skill", "--dir", project)
         assert "already installed" in out, out
-        target = project / ".agents" / "skills" / "blood"
-        bundled_version = (source / ".version").read_text().strip()
-        (target / ".version").write_text("0.0.24\n")
+        target = project / ".agents" / "skills" / "themble"
+        bundled_version = (target / ".version").read_text().strip()
+        (target / ".version").write_text("0.22.0\n")
         out = run("install-skill", "--dir", project)
-        assert f"Upgraded blood skill 0.0.24 -> {bundled_version}" in out, out
+        assert f"Upgraded themble skill 0.22.0 -> {bundled_version}" in out, out
         assert (target / ".version").read_text().strip() == bundled_version
 
 

@@ -1,0 +1,502 @@
+/// `themble guide` CLI and pure-Blood skill bundle renderer built from `docs.blood`.
+namespace themble
+
+@derive(Eq)
+struct GuideArgs {
+    topic: str
+    json: bool
+}
+
+@derive(std.Json)
+struct GuideListJson {
+    version: str
+    topics: Vec<GuideTopic>
+    commands: Vec<CommandDoc>
+    mcp_tools: Vec<McpToolDoc>
+}
+
+@derive(std.Json)
+struct GuideOverviewJson {
+    version: str
+    topic: str
+    workflow: Vec<str>
+    topics: Vec<GuideTopic>
+    commands: Vec<CommandDoc>
+    mcp_instructions: str
+    mcp_tools: Vec<McpToolDoc>
+}
+
+@derive(std.Json)
+struct GuideTopicJson {
+    version: str
+    topic: GuideTopic
+    commands: Vec<CommandDoc>
+    mcp_instructions: Option<str>
+    mcp_tools: Vec<McpToolDoc>
+    workflow: Vec<str>
+}
+
+fn parse_guide_args(a: [str]) -> Option<GuideArgs> {
+    let out = GuideArgs { topic: "", json: false }
+    for i in 1..a.len() {
+        let arg = a[i]
+        if arg == "--json" {
+            out.json = true
+        } else if arg.starts_with("-") {
+            return .None
+        } else if !out.topic.is_empty() {
+            return .None
+        } else {
+            out.topic = arg.clone()
+        }
+    }
+    if out.topic.is_empty() { out.topic = "overview" }
+    .Some(out)
+}
+
+fn push_param_lines(mut out: std.bytes.Bytes, params: Vec<ParamDoc>) {
+    if params.is_empty() {
+        out.push_str("  (none)\n")
+        return
+    }
+    for p in params {
+        out.push_str("  ")
+        out.push_str(p.name)
+        if !p.value.is_empty() && p.kind != "positional" {
+            out.push_str(" ")
+            out.push_str(p.value)
+        }
+        if p.required {
+            out.push_str(" [required]")
+        } else if !p.default_val.is_empty() {
+            out.push_str(" [default: ")
+            out.push_str(p.default_val)
+            out.push_str("]")
+        }
+        out.push_str("\n    ")
+        out.push_str(p.description)
+        out.push_str("\n")
+    }
+}
+
+fn finish_text(move b: std.bytes.Bytes) -> str {
+    b.into_str() catch { std.Malformed { .. } => "<invalid utf-8>" }
+}
+
+fn render_command_text(doc: CommandDoc) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("themble ")
+    out.push_str(doc.name)
+    if !doc.synopsis.is_empty() {
+        out.push_str(" ")
+        out.push_str(doc.synopsis)
+    }
+    out.push_str("\n\n")
+    out.push_str(doc.description)
+    out.push_str("\n\nParameters and flags:\n")
+    push_param_lines(mut out, doc.params)
+    if !doc.examples.is_empty() {
+        out.push_str("\nExamples:\n")
+        for ex in doc.examples {
+            out.push_str("  ")
+            out.push_str(ex)
+            out.push_str("\n")
+        }
+    }
+    if !doc.notes.is_empty() {
+        out.push_str("\nNotes:\n")
+        for note in doc.notes {
+            out.push_str("  - ")
+            out.push_str(note)
+            out.push_str("\n")
+        }
+    }
+    finish_text(move out)
+}
+
+fn render_mcp_section_text(mut out: std.bytes.Bytes) {
+    out.push_str("MCP server instructions:\n  ")
+    out.push_str(mcp_instructions())
+    out.push_str("\n\nMCP tools:\n")
+    for tool in mcp_tool_docs() {
+        out.push_str("\n  ")
+        out.push_str(tool.name)
+        out.push_str(" — ")
+        out.push_str(tool.summary)
+        out.push_str("\n  ")
+        out.push_str(tool.description)
+        out.push_str("\n  Parameters:\n")
+        for p in tool.params {
+            out.push_str("    ")
+            out.push_str(p.name)
+            out.push_str(" (")
+            out.push_str(p.json_type)
+            if p.required {
+                out.push_str(", required")
+            } else if !p.default_val.is_empty() {
+                out.push_str(", default: ")
+                out.push_str(p.default_val)
+            }
+            out.push_str("): ")
+            out.push_str(p.description)
+            out.push_str("\n")
+        }
+    }
+}
+
+fn render_list_text() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("themble guide topics (run `themble guide <topic>`, `themble guide <command>`, or add `--json`):\n")
+    for t in guide_topics() {
+        out.push_str("  ")
+        out.push_str(t.name)
+        let pad = if t.name.len() < 14 { 14 - t.name.len() } else { 2 }
+        for _ in 0..pad { out.push_str(" ") }
+        out.push_str(t.summary)
+        out.push_str("\n")
+    }
+    out.push_str("\nCommands:\n")
+    for c in command_docs() {
+        out.push_str("  ")
+        out.push_str(c.name)
+        let pad = if c.name.len() < 14 { 14 - c.name.len() } else { 2 }
+        for _ in 0..pad { out.push_str(" ") }
+        out.push_str(c.summary)
+        out.push_str("\n")
+    }
+    finish_text(move out)
+}
+
+fn render_overview_text() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("themble ")
+    out.push_str(THEMBLE_VERSION)
+    out.push_str(" guide\n\n")
+    out.push_str("Code search, dependency graphs, repository mapping, and build log compression in one binary.\n\n")
+    out.push_str("Workflow:\n")
+    let steps = workflow_steps()
+    for i in 0..steps.len() {
+        let n = i + 1
+        out.push_str("  $n. ")
+        out.push_str(steps[i])
+        out.push_str("\n")
+    }
+    out.push_str("\nArchitecture groups (run `themble guide <group>` or `themble guide <command>`):\n")
+    for t in guide_topics() {
+        if t.name == "overview" { continue }
+        out.push_str("  ")
+        out.push_str(t.name)
+        let pad = if t.name.len() < 12 { 12 - t.name.len() } else { 2 }
+        for _ in 0..pad { out.push_str(" ") }
+        out.push_str(t.summary)
+        out.push_str("\n")
+    }
+    out.push_str("\nCommands:\n  ")
+    let docs = command_docs()
+    for i in 0..docs.len() {
+        if i > 0 { out.push_str(", ") }
+        out.push_str(docs[i].name)
+    }
+    out.push_str("\n")
+    finish_text(move out)
+}
+
+fn render_topic_text(topic: GuideTopic) -> str {
+    if topic.name == "overview" { return render_overview_text() }
+    let out = std.bytes.Bytes.new()
+    out.push_str("# ")
+    out.push_str(topic.title)
+    out.push_str("\n\n")
+    out.push_str(topic.summary)
+    out.push_str("\n")
+    if topic.name == "workflow" {
+        out.push_str("\nSteps:\n")
+        let steps = workflow_steps()
+        for i in 0..steps.len() {
+            let n = i + 1
+            out.push_str("  $n. ")
+            out.push_str(steps[i])
+            out.push_str("\n")
+        }
+        return finish_text(move out)
+    }
+    if topic.name == "mcp" {
+        out.push_str("\n")
+        render_mcp_section_text(mut out)
+    }
+    let cmds = commands_in_group(topic.name)
+    for c in cmds {
+        out.push_str("\n----------------------------------------------------------------\n")
+        out.push_str(render_command_text(c))
+    }
+    finish_text(move out)
+}
+
+pub fn guide_cli(a: [str]) -> u8 needs { std.sys.Stdio } {
+    let .Some(args) = parse_guide_args(a) else {
+        std.sys.Stdio.eprintln("Usage: themble guide [TOPIC|COMMAND|list] [--json]")
+        return 2
+    }
+    let body: str = if args.topic == "list" {
+        if args.json {
+            let payload = GuideListJson {
+                version: THEMBLE_VERSION,
+                topics: guide_topics(),
+                commands: command_docs(),
+                mcp_tools: mcp_tool_docs(),
+            }
+            "${std.json.encode(payload)}\n"
+        } else {
+            render_list_text()
+        }
+    } else if args.topic == "overview" {
+        if args.json {
+            let payload = GuideOverviewJson {
+                version: THEMBLE_VERSION,
+                topic: "overview",
+                workflow: workflow_steps(),
+                topics: guide_topics(),
+                commands: command_docs(),
+                mcp_instructions: mcp_instructions(),
+                mcp_tools: mcp_tool_docs(),
+            }
+            "${std.json.encode(payload)}\n"
+        } else {
+            render_overview_text()
+        }
+    } else if find_guide_topic(args.topic) is .Some(topic) {
+        if args.json {
+            let is_mcp = topic.name == "mcp"
+            let payload = GuideTopicJson {
+                version: THEMBLE_VERSION,
+                topic: topic.clone(),
+                commands: commands_in_group(topic.name),
+                mcp_instructions: if is_mcp { .Some(mcp_instructions()) } else { .None },
+                mcp_tools: if is_mcp { mcp_tool_docs() } else { [] },
+                workflow: if topic.name == "workflow" { workflow_steps() } else { [] },
+            }
+            "${std.json.encode(payload)}\n"
+        } else {
+            render_topic_text(topic)
+        }
+    } else if find_command_doc(args.topic) is .Some(doc) {
+        if args.json {
+            "${std.json.encode(doc)}\n"
+        } else {
+            render_command_text(doc)
+        }
+    } else {
+        std.sys.Stdio.eprintln("Unknown guide topic or command: ${args.topic}. Run `themble guide list`.")
+        return 2
+    }
+    try {
+        std.sys.Stdio.write_out(body)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+fn push_md_command(mut out: std.bytes.Bytes, doc: CommandDoc) {
+    out.push_str("## `themble ")
+    out.push_str(doc.name)
+    out.push_str("`\n\n")
+    out.push_str(doc.description)
+    out.push_str("\n\n```bash\nthemble ")
+    out.push_str(doc.name)
+    if !doc.synopsis.is_empty() {
+        out.push_str(" ")
+        out.push_str(doc.synopsis)
+    }
+    out.push_str("\n```\n")
+    if !doc.params.is_empty() {
+        out.push_str("\n| Parameter | Required | Default | Description |\n")
+        out.push_str("|---|---|---|---|\n")
+        for p in doc.params {
+            out.push_str("| `")
+            out.push_str(p.name)
+            if !p.value.is_empty() && p.kind != "positional" {
+                out.push_str(" ")
+                out.push_str(p.value)
+            }
+            out.push_str("` | ")
+            out.push_str(if p.required { "yes" } else { "no" })
+            out.push_str(" | ")
+            if p.default_val.is_empty() {
+                out.push_str("-")
+            } else {
+                out.push_str("`")
+                out.push_str(p.default_val)
+                out.push_str("`")
+            }
+            out.push_str(" | ")
+            out.push_str(p.description)
+            out.push_str(" |\n")
+        }
+    }
+    if !doc.examples.is_empty() {
+        out.push_str("\n```bash\n")
+        for ex in doc.examples {
+            out.push_str(ex)
+            out.push_str("\n")
+        }
+        out.push_str("```\n")
+    }
+    if !doc.notes.is_empty() {
+        out.push_str("\n")
+        for note in doc.notes {
+            out.push_str("- ")
+            out.push_str(note)
+            out.push_str("\n")
+        }
+    }
+    out.push_str("\n")
+}
+
+fn render_skill_reference(group: str, title: str, summary: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# ")
+    out.push_str(title)
+    out.push_str("\n\n")
+    out.push_str(summary)
+    out.push_str("\n\n")
+    if group == "mcp" {
+        out.push_str("## MCP Instructions\n\n")
+        out.push_str(mcp_instructions())
+        out.push_str("\n\n## MCP Tools\n\n")
+        for tool in mcp_tool_docs() {
+            out.push_str("### `")
+            out.push_str(tool.name)
+            out.push_str("`\n\n")
+            out.push_str(tool.summary)
+            out.push_str(" ")
+            out.push_str(tool.description)
+            out.push_str("\n\n| Parameter | Type | Required | Default | Description |\n")
+            out.push_str("|---|---|---|---|---|\n")
+            for p in tool.params {
+                out.push_str("| `")
+                out.push_str(p.name)
+                out.push_str("` | `")
+                out.push_str(p.json_type)
+                out.push_str("` | ")
+                out.push_str(if p.required { "yes" } else { "no" })
+                out.push_str(" | ")
+                if p.default_val.is_empty() {
+                    out.push_str("-")
+                } else {
+                    out.push_str("`")
+                    out.push_str(p.default_val)
+                    out.push_str("`")
+                }
+                out.push_str(" | ")
+                out.push_str(p.description)
+                out.push_str(" |\n")
+            }
+            out.push_str("\n")
+        }
+    }
+    for doc in commands_in_group(group) {
+        push_md_command(mut out, doc)
+    }
+    finish_text(move out)
+}
+
+fn render_skill_index() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("---\n")
+    out.push_str("name: themble\n")
+    out.push_str("description: Code search, dependency graphs, codebase mapping, and build log compression via the themble CLI and MCP server. Use before grep, find, or ls -R when locating code, mapping a repository, tracing imports or impact, or reading verbose build and CI logs.\n")
+    out.push_str("---\n\n")
+    out.push_str("# themble\n\n")
+    out.push_str("Use `themble` to search code, map repositories, trace dependencies, and compress build logs. One local binary handles every command with no daemon and no API key.\n\n")
+    out.push_str("## Workflow\n\n")
+    let steps = workflow_steps()
+    for i in 0..steps.len() {
+        let n = i + 1
+        out.push_str("$n. ")
+        out.push_str(steps[i])
+        out.push_str("\n")
+    }
+    out.push_str("\n## Quick Commands\n\n```bash\n")
+    out.push_str("themble tree . --symbols                          # map files and top-level symbols\n")
+    out.push_str("themble search \"authentication flow\" . --outline  # scan signatures first\n")
+    out.push_str("themble search \"authentication flow\" . --compact  # read matching lines\n")
+    out.push_str("themble deps src/auth.py . --tree                 # list file imports\n")
+    out.push_str("themble impact src/auth.py . --tree               # list dependent files\n")
+    out.push_str("cargo test 2>&1 | themble digest                  # compress build or CI logs\n")
+    out.push_str("themble guide list                                # list live CLI guide topics\n")
+    out.push_str("```\n\n")
+    out.push_str("## Architecture Index\n\n")
+    out.push_str("Read the reference file that matches your task, or run `themble guide <topic>`.\n\n")
+    out.push_str("| Reference | Commands and tools | Purpose |\n")
+    out.push_str("|---|---|---|\n")
+    out.push_str("| `references/search.md` | `search`, `find-related`, `plan`, `encode` | Hybrid code search, related chunks, planning, and encoding. |\n")
+    out.push_str("| `references/graph.md` | `deps`, `impact`, `find-pattern` | File imports, impact analysis, and AST pattern search. |\n")
+    out.push_str("| `references/tree.md` | `tree`, `file-types` | Repository structure, symbol outline, and supported languages. |\n")
+    out.push_str("| `references/digest.md` | `digest` | Build, test, and CI log compression. |\n")
+    out.push_str("| `references/mcp.md` | `mcp`, `install`, `uninstall`, MCP `search` and `find_related` | Stdio MCP tools, schemas, and agent registration. |\n")
+    out.push_str("| `references/setup.md` | `guide`, `install-skill`, `upgrade`, `savings`, `clear` | Live guide, skill installation, cache control, and upgrades. |\n")
+    finish_text(move out)
+}
+
+/// Render the complete internal themble skill bundle directly from `docs.blood`.
+pub fn bundled_skill_files() -> Vec<BundledSkillFile> {
+    [
+        BundledSkillFile { path: ".version", contents: "$THEMBLE_VERSION\n" },
+        BundledSkillFile { path: "SKILL.md", contents: render_skill_index() },
+        BundledSkillFile {
+            path: "references/search.md",
+            contents: render_skill_reference("search", "Search", "Hybrid code search, related chunks, planning, and encoding."),
+        },
+        BundledSkillFile {
+            path: "references/graph.md",
+            contents: render_skill_reference("graph", "Dependency Graph and Patterns", "File imports, impact analysis, and AST pattern search."),
+        },
+        BundledSkillFile {
+            path: "references/tree.md",
+            contents: render_skill_reference("tree", "Codebase Tree and File Types", "Repository structure, symbol outline, and supported languages."),
+        },
+        BundledSkillFile {
+            path: "references/digest.md",
+            contents: render_skill_reference("digest", "Log Digest", "Build, test, and CI log compression."),
+        },
+        BundledSkillFile {
+            path: "references/mcp.md",
+            contents: render_skill_reference("mcp", "MCP Server and Agent Setup", "Stdio MCP tools, schemas, and agent registration."),
+        },
+        BundledSkillFile {
+            path: "references/setup.md",
+            contents: render_skill_reference("setup", "Guide, Skill, Cache, and Upgrades", "Self-help, bundled skill installation, savings, cache, and binary upgrades."),
+        },
+    ]
+}
+
+test "guide arguments" {
+    assert parse_guide_args(["guide"]) == .Some(GuideArgs { topic: "overview", json: false })
+    assert parse_guide_args(["guide", "list"]) == .Some(GuideArgs { topic: "list", json: false })
+    assert parse_guide_args(["guide", "search", "--json"]) == .Some(GuideArgs { topic: "search", json: true })
+    assert parse_guide_args(["guide", "--json", "mcp"]) == .Some(GuideArgs { topic: "mcp", json: true })
+    assert parse_guide_args(["guide", "--bad"]).is_none()
+    assert parse_guide_args(["guide", "a", "b"]).is_none()
+}
+
+test "single source docs cover all commands and skill references" {
+    let files = bundled_skill_files()
+    assert files.len() == 8
+    assert files[0].path == ".version"
+    assert files[1].path == "SKILL.md"
+    let all_text = std.bytes.Bytes.new()
+    for f in files {
+        all_text.push_str(f.contents)
+        all_text.push_str("\n")
+    }
+    let joined = finish_text(move all_text)
+    for cmd in command_docs() {
+        assert joined.contains("themble ${cmd.name}")
+    }
+    for tool in mcp_tool_docs() {
+        assert joined.contains(tool.name)
+        let schema = mcp_tool_schema_json(tool)
+        assert schema.contains("\"properties\"")
+    }
+}

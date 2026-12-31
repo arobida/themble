@@ -41,7 +41,7 @@ curl -fsSL https://github.com/arobida/themble/releases/latest/download/install.s
 CLI에는 Blood 에이전트 스킬도 포함되어 있습니다. 현재 프로젝트에 설치하거나 `--global`로 홈 디렉터리에 설치합니다:
 
 ```bash
-themble install-skill          # .agents/skills/blood 및 .claude/skills/blood에 설치
+themble install-skill          # .agents/skills/themble 및 .claude/skills/themble에 설치
 themble install-skill --check  # 설치 또는 업그레이드 필요 시 종료 코드 1
 themble install-skill --force  # 기존 스킬 교체
 ```

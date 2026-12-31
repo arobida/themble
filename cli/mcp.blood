@@ -1,24 +1,6 @@
 /// `themble mcp`: code search for agents over the Model Context Protocol, on stdin and stdout.
 namespace themble_cli
 
-const INSTRUCTIONS: str = "Code search for any local or remote git repository. Call `search` once with a focused query; it returns file paths and exact lines. Open the file at that line; do not grep for the same content. Use `find_related` to find similar code elsewhere in the same repo. For a local project, pass its root folder as `repo`. For a remote one, pass an explicit https:// URL; never guess URLs."
-
-const SEARCH_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"required":["query"],"properties":{
-"query":{"type":"string","description":"What the code does, or a symbol name."},
-"repo":{"type":"string","description":"Local folder, or https:// or http:// git URL. Defaults to the server's working folder."},
-"top_k":{"type":"integer","minimum":1,"maximum":100,"description":"Number of results. Default 10."},
-"lang":{"type":"array","items":{"type":"string"},"description":"Only these languages or file extensions."},
-"path":{"type":"array","items":{"type":"string"},"description":"Only these files or folders, relative to the repo."},
-"format":{"type":"string","enum":["compact","outline","group","full"],"description":"compact: matching lines (default). outline: one signature per result. group: by folder. full: code."},
-"include_text_files":{"type":"boolean","description":"Also search documentation and other text files. Default false."}}}"#
-
-const RELATED_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"required":["file_path","line"],"properties":{
-"file_path":{"type":"string","description":"File from a search result."},
-"line":{"type":"integer","minimum":1,"description":"Line in that file."},
-"repo":{"type":"string","description":"The repo that was searched. Defaults to the server's working folder."},
-"top_k":{"type":"integer","minimum":1,"maximum":100,"description":"Number of results. Default 10."},
-"include_text_files":{"type":"boolean","description":"Set this if the search did. Default false."}}}"#
-
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
 struct SearchArgs {
@@ -43,12 +25,14 @@ struct RelatedArgs {
 
 fn mcp_session() -> mcp.Session fails { mcp.Error } {
     let hints = mcp.Tool.Annotations { read_only_hint: .Some(true) }
-    let catalog = mcp.Catalog.new(tools: [
-        mcp.Tool.new("search", "Find code by what it does or by name.", mcp.Schema.parse(SEARCH_SCHEMA)?).with_annotations(hints.clone()),
-        mcp.Tool.new("find_related", "Find code similar to a search result.", mcp.Schema.parse(RELATED_SCHEMA)?).with_annotations(move hints),
-    ])?
-    let config = mcp.Session.Config.new("themble", "0.22.2")
-    config.instructions = .Some(INSTRUCTIONS)
+    let tools: Vec<mcp.Tool> = []
+    for doc in themble.mcp_tool_docs() {
+        let schema = mcp.Schema.parse(themble.mcp_tool_schema_json(doc))?
+        tools.push(mcp.Tool.new(doc.name.clone(), doc.summary.clone(), move schema).with_annotations(hints.clone()))
+    }
+    let catalog = mcp.Catalog.new(tools: move tools)?
+    let config = mcp.Session.Config.new("themble", themble.THEMBLE_VERSION.clone())
+    config.instructions = .Some(themble.mcp_instructions())
     mcp.Session.new(move config, move catalog)?
 }
 
@@ -64,15 +48,22 @@ fn call_env(include_text: bool) -> std.sys.EnvPatch fails { themble.ToolError } 
 }
 
 fn call_tool(call: mcp.Tool.Call, mut checkouts: themble.Checkouts) -> str needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.tasks.Tasks, themble_grammars.TreeSitter } fails { themble.ToolError, std.json.Bad } {
-    if call.name == "search" {
-        let a = call.decode<SearchArgs>()?
-        check_top_k(a.top_k)?
-        let request = themble.ToolSearch { query: a.query, repo: a.repo, top_k: a.top_k, lang: a.lang, path: a.path, format: a.format }
-        return provide { std.sys.Env.Overlay(call_env(a.include_text_files)?) } { themble.tool_search(mut checkouts, request)? }
+    let .Some(tool_id) = themble.parse_mcp_tool(call.name) else {
+        fail themble.ToolError { reason: "unknown tool: ${call.name}" }
     }
-    let a = call.decode<RelatedArgs>()?
-    check_top_k(a.top_k)?
-    provide { std.sys.Env.Overlay(call_env(a.include_text_files)?) } { themble.tool_related(mut checkouts, a.repo, a.file_path, a.line, a.top_k)? }
+    match tool_id {
+        .Search => {
+            let a = call.decode<SearchArgs>()?
+            check_top_k(a.top_k)?
+            let request = themble.ToolSearch { query: a.query, repo: a.repo, top_k: a.top_k, lang: a.lang, path: a.path, format: a.format }
+            provide { std.sys.Env.Overlay(call_env(a.include_text_files)?) } { themble.tool_search(mut checkouts, request)? }
+        },
+        .FindRelated => {
+            let a = call.decode<RelatedArgs>()?
+            check_top_k(a.top_k)?
+            provide { std.sys.Env.Overlay(call_env(a.include_text_files)?) } { themble.tool_related(mut checkouts, a.repo, a.file_path, a.line, a.top_k)? }
+        },
+    }
 }
 
 fn mcp_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.tasks.Tasks, themble_grammars.TreeSitter } {
@@ -106,3 +97,21 @@ fn mcp_cli(a: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.s
 }
 
 test "the tool list is valid" { let _ = mcp_session()? }
+
+priv fn assert_json_keys_match_doc(encoded_json: str, tool: themble.McpToolDoc) fails { std.json.Bad } {
+    let val = std.json.decode<std.json.Value>(encoded_json)?
+    let .Object { keys, .. } = val else { assert false; return }
+    assert keys.len() == tool.params.len()
+    for p in tool.params {
+        let found = false
+        for i in 0..keys.len() {
+            if keys[i] == p.name { found = true }
+        }
+        assert found
+    }
+}
+
+test "mcp arg structs stay in sync with docs" {
+    assert_json_keys_match_doc(std.json.encode(SearchArgs { query: "q" }), themble.mcp_tool_doc(.Search))?
+    assert_json_keys_match_doc(std.json.encode(RelatedArgs { file_path: "a.py", line: 1 }), themble.mcp_tool_doc(.FindRelated))?
+}
